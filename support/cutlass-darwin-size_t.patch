@@ -1,0 +1,31 @@
+Subject: [nvk] cutlass tile_scheduler_params: use size_t locals so they can bind to size_t&
+
+`StaticTileSchedulerParams::get_kernel_workload_impl` declares the two
+workspace sizes as `uint64_t` and passes them by reference to
+`get_workspace_component_sizes`, whose parameters are `size_t&`.
+
+On Linux/Windows `uint64_t` is `unsigned long` on LP64, i.e. the same type as
+`size_t`, so upstream compiles.  On Darwin `uint64_t` is `unsigned long long`
+while `size_t` is `unsigned long`; the two are distinct types and a non-const
+lvalue reference cannot bind across them.  Declaring the locals as `size_t`
+keeps the arithmetic identical (both are 64-bit here) and matches the callee.
+
+Applies to a cutlass checkout filled into third_party/cutlass
+(sha ad7b2f5e84fcfa124cb02b91d5bd26d238c0459e).
+
+--- a/include/cutlass/gemm/kernel/tile_scheduler_params.h
++++ b/include/cutlass/gemm/kernel/tile_scheduler_params.h
+@@ -1439,8 +1439,12 @@
+     bool bypass_sm90_occupancy_calculation=false) {
+ 
+     #if !defined(__CUDACC_RTC__)
+-      uint64_t barrier_workspace_size = 0;
+-      uint64_t reduction_workspace_size = 0;
++      // nvk: the callee takes `size_t&`, and on Darwin uint64_t is
++      // `unsigned long long` while size_t is `unsigned long`, so the two are
++      // distinct types here (on Linux they collapse and upstream compiles).
++      size_t barrier_workspace_size = 0;
++      size_t reduction_workspace_size = 0;
+ 
+       get_workspace_component_sizes(
+         problem_blocks,

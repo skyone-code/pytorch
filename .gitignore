@@ -1,0 +1,13 @@
+# 构建现场与产物（本机重建，见 README「重启后恢复」）
+/src/
+/build/
+/pyroot/
+/sdk/
+/vendor/
+/cmake-nvk/
+/support/cudnn-include.nvk-subset.bak
+__pycache__/
+*.log
+*.pyc
+.DS_Store
+/support/cudnn-include/*.nvk-subset.bak
