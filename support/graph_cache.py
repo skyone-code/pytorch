@@ -149,8 +149,8 @@ def _istft_capture_safe(spec, n_fft, hop_length=None, win_length=None, window=No
     hop_length = n_fft >> 2 if hop_length is None else hop_length
     win_length = n_fft if win_length is None else win_length
     input_dim = spec.dim() + 1  # 原生在 view_as_real 之后数维度
-    n_frames = spec.size(-2)
-    fft_size = spec.size(-3)
+    n_frames = spec.size(-1)
+    fft_size = spec.size(-2)
     expected = n_fft + hop_length * (n_frames - 1)
     if onesided is None:
         onesided = fft_size != n_fft
