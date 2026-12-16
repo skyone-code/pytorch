@@ -2,7 +2,7 @@
 # 配置 PyTorch v2.8.0 的 Darwin CUDA 构建（sm_75 / TU104）。
 # 与上游 pytorch-toolchain 记录的命令同构，区别：
 #   * TORCH_NVKCuda_CMAKE_DIR 指向 support/，其中 toolkit cmake 的架构是 75-real
-#   * TORCH_CUDA_ARCH_LIST=7.5，并开 TORCH_NVK_CUDA_SM86_ONLY（单架构构建，
+#   * TORCH_CUDA_ARCH_LIST=7.5，并开 TORCH_NVK_CUDA_SINGLE_ARCH（单架构构建，
 #     关掉 RowwiseScaledMM/GroupMM 的 89/90/100/120 附加编译）
 #   * 关掉本机没有的第三方依赖（distributed / kineto / mkldnn / xnnpack …）
 #
@@ -36,7 +36,7 @@ cmake -S "$PT/src" -B "$PT/build/torch" -G Ninja \
   -DTORCH_NVKCuda_CMAKE_DIR="$PT/support" \
   -DTORCH_NVKCuda_TOOLKIT_ROOT="$PT/build/toolkit" \
   -DTORCH_CUDA_ARCH_LIST=7.5 \
-  -DTORCH_NVK_CUDA_SM86_ONLY=ON \
+  -DTORCH_NVK_CUDA_SINGLE_ARCH=ON \
   -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-no_fixup_chains" \
   -DCMAKE_MODULE_LINKER_FLAGS="-Wl,-no_fixup_chains" \
   -DUSE_CUDA=ON \

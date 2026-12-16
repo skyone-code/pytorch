@@ -8,7 +8,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `src/` | PyTorch v2.8.0（gitee 镜像浅克隆，commit `ba56102`），已打 darwin-cuda + 单架构构建补丁。补丁引入的 CMake 选项名 `TORCH_NVK_CUDA_SM86_ONLY` 是上游 sm_86 原型期（RTX 3080）的历史命名，实际语义是**单架构开关**：跳过 CUTLASS 的 SM89/90/100/120 额外架构变体，只构建 `TORCH_CUDA_ARCH_LIST` 指定的一档——本树按 7.5 构建 |
+| `src/` | PyTorch v2.8.0（gitee 镜像浅克隆，commit `ba56102`），已打 darwin-cuda + `support/pytorch-darwin-cuda-codegen.patch`。后者引入单架构构建开关 `TORCH_NVK_CUDA_SINGLE_ARCH`（旧名 `TORCH_NVK_CUDA_SM86_ONLY`，上游 sm_86 原型期历史命名；语义是**单架构开关**：跳过 CUTLASS 的 SM89/90/100/120 额外架构变体，只构建 `TORCH_CUDA_ARCH_LIST` 指定的一档——本树按 7.5 构建，与目标卡架构号无关） |
 | `src/third_party/*` | 子模块源码（fmt/pybind11/cpuinfo/cutlass/NVTX/pocketfft/cudnn_frontend/onnx/eigen/protobuf + nlohmann 单头），cutlass 已打 libcxx 补丁 |
 | `support/` | `nvk-cuda-toolkit.cmake`（架构改成 `${NVK_CUDA_ARCH}`，默认 75）、`nvk-clang-cuda-rules.cmake`、`nvrtc-include/`、`cudnn-include/`（**官方 cuDNN 9.29.0.40 全套 18 头**，取自 conda-forge `libcudnn-dev`；裁剪版整套备份在同级 `cudnn-include.nvk-subset.bak`） |
 | `15-cudnn-headers.sh` | 把 `support/cudnn-include/*.h` 逐个软链进 `build/toolkit/include`。官方 cuDNN 头是分层的，`cudnn.h` 用引号相对路径 include 同级子头，编译器按软链**所在**目录搜索，所以子头必须在 toolkit 里各有一份软链 |
@@ -76,5 +76,5 @@
 
 ## 仓库结构（git 跟踪范围）
 
-跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、4 个 patch、nvrtc/nvml/cudnn 头）、`tests/`（验收脚本权威副本）。
+跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、5 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头）、`tests/`（验收脚本权威副本）。
 忽略（本机重建）：`src/`（torch 浅克隆，见 fetch-deps）、`build/`（CMake 现场与日志）、`pyroot/`（721MB 产物）、`sdk/`、`vendor/`、`cmake-nvk/`（cmake 4.5.1 副本，patch 在 support/ 有存档）。

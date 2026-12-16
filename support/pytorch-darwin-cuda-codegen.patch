@@ -1,0 +1,339 @@
+# pytorch-darwin-cuda-codegen.patch — nvk 工具链的 PyTorch codegen 适配 + 单架构构建开关
+#
+# 内容（原为 sm_86 原型期的手工改动，宏名 TORCH_NVK_CUDA_SM86_ONLY 已正名为
+# TORCH_NVK_CUDA_SINGLE_ARCH——语义是「单架构开关」：跳过 CUTLASS 的 SM89/90/100/120
+# 额外架构变体，只构建 TORCH_CUDA_ARCH_LIST 指定的一档；与目标卡架构号无关）：
+#   * cmake/Codegen.cmake          — 定义选项 + 按开关跳过多架构构建；CUDA_VERSION 条件放宽
+#   * Reduce.cuh                   — C10_REDUCE_DEVICE 间接层（NVPTX 下放宽 launch bounds）
+#   * SortingRadixSelect.cuh / TensorModeKernel.cuh / GroupMM.cu /
+#     ScaledGroupMM.cu / RowwiseScaledMM.cu — 同类 NVPTX 适配 + SINGLE_ARCH 分支
+#
+# 应用：在 src/ 树根下 `git apply ../support/pytorch-darwin-cuda-codegen.patch`
+#（补丁相对 PyTorch v2.8.0 commit ba56102 生成）。
+diff --git a/aten/src/ATen/native/cuda/GroupMM.cu b/aten/src/ATen/native/cuda/GroupMM.cu
+index d43875e..08ff8b6 100644
+--- a/aten/src/ATen/native/cuda/GroupMM.cu
++++ b/aten/src/ATen/native/cuda/GroupMM.cu
+@@ -15,8 +15,8 @@ C10_DIAGNOSTIC_PUSH_AND_IGNORED_IF_DEFINED("-Wunused-but-set-parameter")
+ // Determine if the architecture supports rowwise scaled mm
+ // Currently failing on windows with:
+ // https://github.com/NVIDIA/cutlass/issues/1571
+-#if !defined(USE_ROCM) && !defined(_WIN32) && defined(CUDA_VERSION) && \
+-    CUDA_VERSION >= 12000
++#if !defined(TORCH_NVK_CUDA_SINGLE_ARCH) && !defined(USE_ROCM) && \
++    !defined(_WIN32) && defined(CUDA_VERSION) && CUDA_VERSION >= 12000
+ 
+ #define BUILD_GG_KERNEL
+ #endif
+diff --git a/aten/src/ATen/native/cuda/Reduce.cuh b/aten/src/ATen/native/cuda/Reduce.cuh
+index 15a5728..e838f04 100644
+--- a/aten/src/ATen/native/cuda/Reduce.cuh
++++ b/aten/src/ATen/native/cuda/Reduce.cuh
+@@ -214,7 +214,11 @@ struct ReduceConfig {
+ std::ostream& operator<<(std::ostream& out, const ReduceConfig& config);
+ 
+ template<int nt, int output_vec_size, typename R>
++#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
++C10_LAUNCH_BOUNDS_1(nt)
++#else
+ C10_LAUNCH_BOUNDS_2(nt, 4)
++#endif
+ __global__ void reduce_kernel(R reduction) {
+   reduction.template run<output_vec_size>();
+ }
+@@ -332,6 +336,12 @@ struct ReduceJitOp {
+   }
+ };
+ 
++#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
++#define C10_REDUCE_DEVICE C10_DEVICE C10_ALWAYS_INLINE
++#else
++#define C10_REDUCE_DEVICE C10_DEVICE
++#endif
++
+ template <typename scalar_t, typename ops_t, typename index_t, typename out_scalar_t=scalar_t, int vt0=4, int input_vec_size=vt0>
+ struct ReduceOp {
+   using traits = function_traits<decltype(&ops_t::reduce)>;
+@@ -394,7 +404,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE void run() const {
++  C10_REDUCE_DEVICE void run() const {
+     extern __shared__ char shared_memory[];
+     index_t output_idx = config.output_idx<output_vec_size>();
+     index_t input_idx = config.input_idx();
+@@ -473,7 +483,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE std::array<arg_t, output_vec_size> thread_reduce(const scalar_t* data) const {
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> thread_reduce(const scalar_t* data) const {
+     if (config.vectorize_input) {
+       CUDA_KERNEL_ASSERT(output_vec_size == 1);
+       // reduce at the header of input_slice where memory is not aligned,
+@@ -492,7 +502,7 @@ struct ReduceOp {
+     }
+   }
+ 
+-  C10_DEVICE arg_t input_vectorized_thread_reduce_impl(const scalar_t* data) const {
++  C10_REDUCE_DEVICE arg_t input_vectorized_thread_reduce_impl(const scalar_t* data) const {
+     index_t end = config.num_inputs;
+ 
+     // Handle the head of input slice where data is not aligned
+@@ -554,7 +564,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size, typename offset_calc_t>
+-  C10_DEVICE std::array<arg_t, output_vec_size> thread_reduce_impl(const scalar_t* data_, offset_calc_t calc) const {
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> thread_reduce_impl(const scalar_t* data_, offset_calc_t calc) const {
+     index_t idx = config.input_idx();
+     const index_t end = config.num_inputs;
+     const index_t stride = config.step_input;
+@@ -627,7 +637,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE std::array<arg_t, output_vec_size> block_x_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> block_x_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
+     using args_vec_t = std::array<arg_t, output_vec_size>;
+     int dim_x = blockDim.x;
+     args_vec_t* shared = (args_vec_t*)shared_memory;
+@@ -661,7 +671,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE std::array<arg_t, output_vec_size> block_y_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> block_y_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
+     using args_vec_t = std::array<arg_t, output_vec_size>;
+     args_vec_t* shared = (args_vec_t*)shared_memory;
+     shared[config.shared_memory_offset(0)] = value;
+@@ -679,7 +689,7 @@ struct ReduceOp {
+     return value;
+   }
+ 
+-  C10_DEVICE bool mark_block_finished() const {
++  C10_REDUCE_DEVICE bool mark_block_finished() const {
+     __shared__ bool is_last_block_done_shared;
+ 
+     __syncthreads();
+@@ -694,7 +704,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size, bool can_acc>
+-  C10_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
+     std::array<out_scalar_t*, output_vec_size> out,
+     std::array<arg_t, output_vec_size> value,
+     typename std::enable_if_t<can_acc>* = nullptr
+@@ -708,7 +718,7 @@ struct ReduceOp {
+   }
+ 
+   template <bool can_acc>
+-  C10_DEVICE out_scalar_t get_accumulated_output(
++  C10_REDUCE_DEVICE out_scalar_t get_accumulated_output(
+     out_scalar_t* out, arg_t value,
+     typename std::enable_if_t<can_acc>* = nullptr
+   ) const {
+@@ -720,7 +730,7 @@ struct ReduceOp {
+   // it's the version of `accumulate_in_output`
+   // when accumulation in the output is not possible.
+   template <int output_vec_size, bool can_acc>
+-  C10_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
+     std::array<out_scalar_t*, output_vec_size>,
+     std::array<arg_t, output_vec_size>,
+     typename std::enable_if_t<!can_acc>* = nullptr
+@@ -733,7 +743,7 @@ struct ReduceOp {
+   // it's the version of `get_accumulated_output`
+   // when accumulation in the output is not possible.
+   template <bool can_acc>
+-  C10_DEVICE out_scalar_t get_accumulated_output(
++  C10_REDUCE_DEVICE out_scalar_t get_accumulated_output(
+     out_scalar_t* out, arg_t value,
+     typename std::enable_if_t<!can_acc>* = nullptr
+   ) const {
+@@ -742,7 +752,7 @@ struct ReduceOp {
+   }
+ 
+   template<class T>
+-  C10_DEVICE void set_results(const T x, const index_t base_offset) const {
++  C10_REDUCE_DEVICE void set_results(const T x, const index_t base_offset) const {
+     CUDA_KERNEL_ASSERT(noutputs == 1);
+     auto res = (out_scalar_t*)((char*)dst[0] + base_offset);
+     *res = x;
+@@ -750,7 +760,7 @@ struct ReduceOp {
+ 
+   //Currently implemented for max of two outputs
+   template<class T1, class T2>
+-  C10_DEVICE void set_results(const thrust::pair<T1, T2> x, const index_t base_offset) const {
++  C10_REDUCE_DEVICE void set_results(const thrust::pair<T1, T2> x, const index_t base_offset) const {
+     if (noutputs >= 1) {
+       auto res0 = (T1*)((char*)dst[0] + base_offset);
+       *res0 = x.first;
+@@ -764,7 +774,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE void set_results_to_output(std::array<arg_t, output_vec_size> value, std::array<index_t, output_vec_size> base_offset) const {
++  C10_REDUCE_DEVICE void set_results_to_output(std::array<arg_t, output_vec_size> value, std::array<index_t, output_vec_size> base_offset) const {
+     CUDA_KERNEL_ASSERT(final_output);
+     #pragma unroll
+     for (int i = 0; i < output_vec_size; i++) {
+@@ -773,7 +783,7 @@ struct ReduceOp {
+   }
+ 
+   template <int output_vec_size>
+-  C10_DEVICE std::array<arg_t, output_vec_size> global_reduce(std::array<arg_t, output_vec_size> value, std::array<arg_t, output_vec_size> *acc, char* shared_memory) const {
++  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> global_reduce(std::array<arg_t, output_vec_size> value, std::array<arg_t, output_vec_size> *acc, char* shared_memory) const {
+     using arg_vec_t = std::array<arg_t, output_vec_size>;
+     using out_ptr_vec_t = std::array<out_scalar_t*, output_vec_size>;
+     using offset_vec_t = std::array<index_t, output_vec_size>;
+@@ -870,6 +880,7 @@ struct ReduceOp {
+     return value;
+   }
+ };
++#undef C10_REDUCE_DEVICE
+ 
+ template<int max_threads, typename R>
+ static void launch_reduce_kernel(const ReduceConfig& config, const R& reduction) {
+diff --git a/aten/src/ATen/native/cuda/RowwiseScaledMM.cu b/aten/src/ATen/native/cuda/RowwiseScaledMM.cu
+index b39f07d..4ed043e 100644
+--- a/aten/src/ATen/native/cuda/RowwiseScaledMM.cu
++++ b/aten/src/ATen/native/cuda/RowwiseScaledMM.cu
+@@ -13,7 +13,8 @@ C10_DIAGNOSTIC_PUSH_AND_IGNORED_IF_DEFINED("-Wmissing-field-initializers")
+ // Determine if the architecture supports rowwise scaled mm
+ // Currently failing on windows with:
+ // https://github.com/NVIDIA/cutlass/issues/1571
+-#if !defined(USE_ROCM) && !defined(_WIN32) && defined(CUDA_VERSION) && CUDA_VERSION >= 12000
++#if !defined(TORCH_NVK_CUDA_SINGLE_ARCH) && !defined(USE_ROCM) && \
++    !defined(_WIN32) && defined(CUDA_VERSION) && CUDA_VERSION >= 12000
+ 
+ #define BUILD_ROWWISE_FP8_KERNEL
+ #endif
+diff --git a/aten/src/ATen/native/cuda/ScaledGroupMM.cu b/aten/src/ATen/native/cuda/ScaledGroupMM.cu
+index 01e33b8..045e0c1 100644
+--- a/aten/src/ATen/native/cuda/ScaledGroupMM.cu
++++ b/aten/src/ATen/native/cuda/ScaledGroupMM.cu
+@@ -14,8 +14,8 @@ C10_DIAGNOSTIC_PUSH_AND_IGNORED_IF_DEFINED("-Wunused-but-set-parameter")
+ // Determine if the architecture supports rowwise scaled mm
+ // Currently failing on windows with:
+ // https://github.com/NVIDIA/cutlass/issues/1571
+-#if !defined(USE_ROCM) && !defined(_WIN32) && defined(CUDA_VERSION) && \
+-    CUDA_VERSION >= 12000
++#if !defined(TORCH_NVK_CUDA_SINGLE_ARCH) && !defined(USE_ROCM) && \
++    !defined(_WIN32) && defined(CUDA_VERSION) && CUDA_VERSION >= 12000
+ 
+ #define BUILD_ROWWISE_FP8_KERNEL
+ #endif
+diff --git a/aten/src/ATen/native/cuda/SortingRadixSelect.cuh b/aten/src/ATen/native/cuda/SortingRadixSelect.cuh
+index e1496d4..e5b89ad 100644
+--- a/aten/src/ATen/native/cuda/SortingRadixSelect.cuh
++++ b/aten/src/ATen/native/cuda/SortingRadixSelect.cuh
+@@ -6,6 +6,12 @@
+ 
+ namespace at::native {
+ 
++#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
++#define C10_RADIX_SELECT_DEVICE C10_DEVICE C10_ALWAYS_INLINE
++#else
++#define C10_RADIX_SELECT_DEVICE C10_DEVICE
++#endif
++
+ template <typename scalar_t>
+ struct TopKTypeConfig {};
+ 
+@@ -302,7 +308,7 @@ __device__ scalar_t findPattern(
+ 
+ // Returns the top-Kth element found in the data using radix selection
+ template <typename scalar_t, typename bitwise_t, typename index_t>
+-__device__ void radixSelect(
++C10_RADIX_SELECT_DEVICE void radixSelect(
+     const scalar_t* data,
+     index_t k,
+     bool largest,
+@@ -424,4 +430,6 @@ __device__ void radixSelect(
+   // matching `desired` exactly
+   *topK = TopKTypeConfig<scalar_t>::deconvert(desired);
+ }
++
++#undef C10_RADIX_SELECT_DEVICE
+ } // namespace at::native
+diff --git a/aten/src/ATen/native/cuda/TensorModeKernel.cuh b/aten/src/ATen/native/cuda/TensorModeKernel.cuh
+index e9c1bfd..8f5735c 100644
+--- a/aten/src/ATen/native/cuda/TensorModeKernel.cuh
++++ b/aten/src/ATen/native/cuda/TensorModeKernel.cuh
+@@ -4,9 +4,16 @@
+ #include <ATen/native/cuda/Loops.cuh>
+ #include <ATen/native/cuda/SortingCommon.cuh>
+ #include <ATen/native/cuda/block_reduce.cuh>
++#include <c10/macros/Macros.h>
+ 
+ namespace at::native {
+ 
++#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
++#define C10_MODE_SORT_DEVICE C10_DEVICE C10_ALWAYS_INLINE
++#else
++#define C10_MODE_SORT_DEVICE C10_DEVICE inline
++#endif
++
+ // Used for a segmented reduction
+ struct ModeUnsignedBoolPair {
+   unsigned int val;
+@@ -138,7 +145,7 @@ template <
+     typename IndexType,
+     int Power2SortSize,
+     typename Comparator>
+-__device__ inline void bitonicSortKeys(
++C10_MODE_SORT_DEVICE void bitonicSortKeys(
+     K keys[Power2SortSize],
+     bool valid[Power2SortSize],
+     const Comparator& comp) {
+@@ -184,6 +191,8 @@ __device__ inline void bitonicSortKeys(
+   __syncthreads();
+ }
+ 
++#undef C10_MODE_SORT_DEVICE
++
+ // The mode kernel has the following characteristics: It uses internal shared
+ // memory buffers of Power2Size, which must be greater than the number of
+ // elements. Additionally, there is one block for every slice to calculate the
+diff --git a/cmake/Codegen.cmake b/cmake/Codegen.cmake
+index 9a562da..a311fdf 100644
+--- a/cmake/Codegen.cmake
++++ b/cmake/Codegen.cmake
+@@ -120,15 +120,25 @@ if(INTERN_BUILD_ATEN_OPS)
+       set_source_files_properties(${file} PROPERTIES COMPILE_FLAGS "${_file_compile_flags}")
+     endfunction()
+ 
+-    _BUILD_FOR_ADDITIONAL_ARCHS(
+-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/RowwiseScaledMM.cu"
+-      "89;90a;100a;120a")
+-    _BUILD_FOR_ADDITIONAL_ARCHS(
+-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/ScaledGroupMM.cu"
+-      "90a")
+-    _BUILD_FOR_ADDITIONAL_ARCHS(
+-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/GroupMM.cu"
+-      "90a")
++    if(TORCH_NVK_CUDA_SINGLE_ARCH)
++      # These CUTLASS kernels require SM89/SM90 and their public dispatch paths
++      # reject devices outside those capabilities. An sm_86-only build keeps
++      # each translation unit's existing unsupported-device implementation.
++      # Reduce.cuh uses this only for CUDA TUs to relax its minimum blocks per
++      # SM hint for NVPTX register use. Leave host CXX command lines unchanged.
++      add_compile_options(
++        "$<$<COMPILE_LANGUAGE:CUDA>:-DTORCH_NVK_CUDA_SINGLE_ARCH>")
++    else()
++      _BUILD_FOR_ADDITIONAL_ARCHS(
++        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/RowwiseScaledMM.cu"
++        "89;90a;100a;120a")
++      _BUILD_FOR_ADDITIONAL_ARCHS(
++        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/ScaledGroupMM.cu"
++        "90a")
++      _BUILD_FOR_ADDITIONAL_ARCHS(
++        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/GroupMM.cu"
++        "90a")
++    endif()
+ 
+   endif()
+ 

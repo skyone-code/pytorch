@@ -1,21 +1,38 @@
 #!/bin/bash
-# Stage a Hackintosh-pytorch release tree from local build artifacts and cut
-# the distributable zip. Run this on the build machine after a torch build
-# round whose CUDA libs came from the SAME driver-repo targets/sm_75 round
-# (ABI pairing is a hard rule: torch links against the round's lib set).
+# Stage a Hackintosh-cuda-pytorch release tree and cut the distributable zip.
+# Run this on the build machine after a torch build round whose CUDA libs came
+# from the SAME driver-repo targets/sm_75 round (ABI pairing is a hard rule:
+# torch links against that round's lib set, which now ships in the separate
+# Hackintosh-cuda-userland package instead of inside this zip).
 #
 # Usage:  bash package/stage-pytorch.sh <version> [targets-lib-dir]
-#         <version>  e.g. 2.8.0-rc1 (used in dir/zip name and VERSION)
-#         targets    default: ../driver-repo/targets/sm_75/lib (relative to repo root)
+#         <version>  e.g. 2.8.0 (used in dir/zip name and VERSION)
+#         targets    default: first of ../driver-repo, ../../02-CUDA用户态包/driver-repo,
+#                    $HOME/nvidia-macos/02-CUDA用户态包/driver-repo that has targets/sm_75/lib;
+#                    read only for VERSION provenance (expected libcuda_nvk SHA)
 #
-# Output: dist/Hackintosh-pytorch-v<version>-sm75/  (staged tree + SHA256SUMS)
-#         dist/Hackintosh-pytorch-v<version>-sm75.zip
+# Output: dist/Hackintosh-cuda-pytorch-v<version>-sm75/  (staged tree + SHA256SUMS)
+#         dist/Hackintosh-cuda-pytorch-v<version>-sm75.zip
+#
+# The zip carries ONLY the torch tree + pure-python deps + tools + env/install/
+# smoke/uninstall scripts. No lib/, no kernels/, no workers: those live in the
+# CUDA userland install tree (/Library/SkyOneCode/cuda-sm75) and are linked at
+# runtime through env.sh.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
 version=${1:?usage: stage-pytorch.sh <version> [targets-lib-dir]}
-targets=${2:-$(cd "$repo_root/../driver-repo/targets/sm_75/lib" 2>/dev/null && pwd -P)}
-stage="$repo_root/dist/Hackintosh-pytorch-v$version-sm75"
+if [ $# -ge 2 ]; then
+  targets=$2
+else
+  targets=""
+  for cand in "$repo_root/../driver-repo" "$repo_root/../../02-CUDA用户态包/driver-repo" "$HOME/nvidia-macos/02-CUDA用户态包/driver-repo"; do
+    [ -d "$cand/targets/sm_75/lib" ] || continue
+    targets=$(cd "$cand/targets/sm_75/lib" && pwd -P)
+    break
+  done
+fi
+stage="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75"
 
 step() { printf '\n== %s\n' "$*"; }
 die()  { printf 'STOP: %s\n' "$*" >&2; exit 1; }
@@ -35,7 +52,7 @@ echo "torch $torch_ver / targets: $targets"
 
 step "stage tree at $stage"
 rm -rf "$stage"
-mkdir -p "$stage/lib" "$stage/pytorch" "$stage/tools"
+mkdir -p "$stage/pytorch" "$stage/tools"
 
 # template + runtime scripts
 for f in env.sh install.sh uninstall.sh smoke.py; do
@@ -71,59 +88,48 @@ print("collected:", ", ".join(mods))
 PY
 find "$stage/pytorch" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 
-step "relocate torch dylibs (drop build-machine rpaths, point at bundled lib)"
-# torch dylibs carry absolute LC_RPATH entries from the build machine
-# (build/torch/lib and the dev sdk/bin). Inside the package they must resolve
-# against the bundled lib/ instead — otherwise torch's linked cudart/cublas
-# stay behind on the build machine while LazyNVRTC dlopens libcuda from the
-# package, and the process ends up with two driver trees mixed.
-# Modifying the dylibs invalidates their signatures: re-sign ad-hoc.
-lib_rel="@loader_path/../../lib"
-for dylib in "$stage"/pytorch/torch/lib/*.dylib; do
-  removed=0
-  while IFS= read -r rp; do
-    [ -z "$rp" ] && continue
-    case "$rp" in
-      /*)
-        install_name_tool -delete_rpath "$rp" "$dylib" 2>/dev/null && removed=1 || true ;;
-    esac
-  done <<EOF
-$(otool -l "$dylib" | awk '/LC_RPATH/{f=1;next} f&&$1=="path"{print $2;f=0}')
-EOF
-  if [ "$removed" = 1 ]; then
-    install_name_tool -add_rpath "$lib_rel" "$dylib"
-    codesign -f -s - "$dylib"
-    echo "relocated $(basename "$dylib")"
-  fi
-done
+step "torch dylibs: byte-identical on purpose (no install_name_tool, no re-sign)"
+# Do NOT rewrite the torch dylibs. They carry the mem-efficient attention cubins
+# inside their fatbin section; rewriting the Mach-O (delete/add LC_RPATH and
+# re-sign ad-hoc) invalidates that image data, and the f16 fmha kernel then
+# never signals completion until the GPU dead-line kills the context:
+#   SDPA f16, B=2 H=8 L=800 D=64  ->  hangs (VK_TIMEOUT) after relocate
+#                                  ->  9 ms with the untouched dylib
+# Isolation from the build tree instead comes from env.sh, which exports
+# DYLD_LIBRARY_PATH=<CUDA userland>/lib; that outranks the absolute LC_RPATH
+# entries the build leaves behind, so every CUDA lookup resolves in the
+# installed userland tree.
+grep -q 'DYLD_LIBRARY_PATH="\$CUDA_USERLAND/lib' "$stage/env.sh" \
+  || die "env.sh lost the CUDA_USERLAND DYLD_LIBRARY_PATH pin; torch would resolve a second driver tree"
+grep -q 'CUDA_USERLAND="\${NVK_CUDA_USERLAND:-/Library/SkyOneCode/cuda-sm75}"' "$stage/env.sh" \
+  || die "env.sh lost the default CUDA userland install path"
+grep -q 'libcuda_nvk.dylib' "$stage/install.sh" \
+  || die "install.sh lost the CUDA userland presence check"
 
-# same-round CUDA lib set (13-lib pairs) + runtime workers
-# - copy preserving symlinks: plain names (libcuda.dylib ...) are symlinks to
-#   the *_nvk real files in targets. Dereferencing them (cp -L) would put TWO
-#   independent copies of the shim in the package; torch's LazyNVRTC dlopens
-#   libcuda by both the macOS and the Linux name, the process would then hold
-#   two driver instances and the un-initialized one answers CUDA calls
-#   (cuInit "has not initialized the NVK backend").
-# - ptxjit: PTX-JIT helper found next to libcuda_nvk by ptx_loader.c
-# - nvrtc_compile: transport worker found next to libnvrtc_nvk by the shim
-cp -R "$targets/"*.dylib "$stage/lib/"
-for f in ptxjit nvrtc_compile; do
-  [ -e "$targets/$f" ] || die "missing $f in targets lib dir (must ship with the libs)"
-  cp "$targets/$f" "$stage/lib/$f"
-  chmod 755 "$stage/lib/$f"
+# Guard: this zip must not carry CUDA libraries, cubins or workers any more.
+for f in lib kernels; do
+  [ ! -e "$stage/$f" ] || die "staged tree unexpectedly contains $f/"
 done
-ln -sf libcuda_nvk.dylib "$stage/lib/libcuda.so.1"
-ln -sf libnvrtc_nvk.dylib "$stage/lib/libnvrtc.so.12"
+if find "$stage" -name 'libcuda_nvk.dylib' -o -name '*.sm_75.cubin' -o -name 'ptxjit' -o -name 'nvrtc_compile' | grep -q .; then
+  die "staged tree contains CUDA userland files; they belong in Hackintosh-cuda-userland"
+fi
 
 step "VERSION provenance"
-drv_commit=$(git -C "$repo_root/../driver-repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
+driver_repo=""
+for cand in "$repo_root/../driver-repo" "$repo_root/../../02-CUDA用户态包/driver-repo" "$HOME/nvidia-macos/02-CUDA用户态包/driver-repo"; do
+  [ -d "$cand/.git" ] && { driver_repo=$cand; break; }
+done
+drv_commit=$(git -C "$driver_repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
+targets_libcuda_sha=$(shasum -a 256 "$targets/libcuda_nvk.dylib" 2>/dev/null | cut -d' ' -f1 || true)
 cat > "$stage/VERSION" <<EOF
 version: $version
 torch: $torch_ver
 python: cp313 (user-provided)
 targets: sm_75
 driver-repo commit of CUDA lib round: $drv_commit
-libcuda_nvk: $(shasum -a 256 "$stage/lib/libcuda_nvk.dylib" | cut -d' ' -f1)
+cuda userland: external, /Library/SkyOneCode/cuda-sm75 (Hackintosh-cuda-userland-v*-sm75); not bundled
+expected libcuda_nvk of that round: ${targets_libcuda_sha:-unknown}
+kernels: provided by the CUDA userland package (not bundled)
 libvulkan renderer pairing: see driver release notes (>= sm_75 CB0 window fix)
 EOF
 cat "$stage/VERSION"
@@ -135,7 +141,7 @@ step "SHA256SUMS"
 
 step "cut zip"
 mkdir -p "$repo_root/dist"
-zip_path="$repo_root/dist/Hackintosh-pytorch-v$version-sm75.zip"
+zip_path="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75.zip"
 rm -f "$zip_path"
 ditto -c -k --sequesterRsrc --keepParent "$stage" "$zip_path"
 echo "zip: $zip_path ($(du -h "$zip_path" | cut -f1))"
@@ -144,7 +150,9 @@ shasum -a 256 "$zip_path" | tee "$zip_path.sha256"
 cat <<NOTE
 
 Staging complete. Before publishing remember:
-- this zip bundles a CUDA lib round; it must be released against a driver
-  version whose renderer matches that round (see VERSION, pairing note)
-- release-page placement is intentionally NOT a third driver asset yet
+- this zip no longer bundles CUDA libs/cubins; users must install the matching
+  Hackintosh-cuda-userland-v*-sm75 package into /Library/SkyOneCode/cuda-sm75
+  (install.sh checks it and stops when missing)
+- the userland round in VERSION (libcuda_nvk SHA) must match the userland
+  package that is published alongside
 NOTE

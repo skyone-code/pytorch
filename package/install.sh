@@ -1,9 +1,12 @@
 #!/bin/bash
-# Hackintosh-pytorch installer template: verify integrity, install to
+# Hackintosh-cuda-pytorch installer template: verify integrity, install to
 # /Library/SkyOneCode/pytorch-sm75 (root:wheel), then fill the NVRTC vendor
 # cache and run a GPU smoke test as the invoking user.
 # Requires: the LAPQC71 NVIDIA driver (kext + renderer) already installed,
-# and python3.13 on the invoking user's PATH (this torch build is cp313).
+# the Hackintosh-cuda-userland package at /Library/SkyOneCode/cuda-sm75 (this
+# package no longer bundles CUDA libraries/cubins/workers), and Python 3.13 for
+# the invoking user (cp313 build; the installer offers to auto-download the
+# official python.org 3.13.16 macOS pkg when missing).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -22,6 +25,10 @@ shasum -a 256 -c SHA256SUMS --quiet || die "integrity check failed; do not insta
 step "target sanity"
 [ "$(uname)" = Darwin ] && [ "$(uname -m)" = x86_64 ] || die "Intel x86_64 macOS required"
 
+step "CUDA userland check"
+[ -f /Library/SkyOneCode/cuda-sm75/lib/libcuda_nvk.dylib ] \
+  || die "CUDA userland missing at /Library/SkyOneCode/cuda-sm75; install Hackintosh-cuda-userland-v*-sm75 first (this package no longer bundles CUDA libraries)"
+
 # Run a command as the invoking (non-root) user, with its own HOME.
 run_as_user() {
   if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
@@ -32,11 +39,50 @@ run_as_user() {
 }
 
 step "python3.13 check"
-PY3=$(run_as_user /bin/zsh -lc 'command -v python3' 2>/dev/null) || PY3=
-[ -n "$PY3" ] || PY3=$(command -v python3 2>/dev/null || true)
-[ -n "$PY3" ] || die "python3 not found on PATH"
-run_as_user "$PY3" -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version' \
-  || die "CPython 3.13 required (this torch build is cp313); see README prerequisites"
+# This torch build is cp313, so a CPython 3.13 is required (PyPy and other
+# implementations will not do).  Look for it in the usual places; if absent,
+# offer to fetch and install the official python.org macOS installer.
+find_py313() {
+  # Prefer explicit absolute paths (sudo secure_path lacks /usr/local/bin),
+  # then whatever python3.13 the invoking user's PATH resolves to.
+  local c
+  for c in /usr/local/bin/python3.13 \
+           /opt/homebrew/bin/python3.13 \
+           /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 \
+           "$(run_as_user /bin/zsh -lc 'command -v python3.13' 2>/dev/null || true)"; do
+    [ -x "$c" ] || continue
+    "$c" -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version' 2>/dev/null || continue
+    printf '%s' "$c"; return 0
+  done
+  return 1
+}
+
+PY3=$(find_py313) || PY3=
+if [ -z "$PY3" ]; then
+  # fall back to whatever python3 the user has; accept it if it is 3.13
+  u=$(run_as_user /bin/zsh -lc 'command -v python3' 2>/dev/null) || u=
+  [ -n "$u" ] || u=$(command -v python3 2>/dev/null || true)
+  if [ -n "$u" ] && "$u" -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version' 2>/dev/null; then
+    PY3=$u
+  fi
+fi
+
+if [ -z "$PY3" ]; then
+  # Python 3.13 missing: fetch the official python.org macOS installer and
+  # install it silently.  `installer -pkg` is fully headless (this is how
+  # CI/MDM deploy pkgs); the file is python.org-signed and verified on install.
+  PKG_URL="https://www.python.org/ftp/python/3.13.16/python-3.13.16-macos11.pkg"
+  step "install Python 3.13 (official python.org 3.13.16, ~67MB, silent)"
+  tmp=$(mktemp -d /var/tmp/py313.XXXXXX)
+  curl -fL --progress-bar -o "$tmp/python313.pkg" "$PKG_URL" \
+    || { rm -rf "$tmp"; die "Python 3.13 下载失败：$PKG_URL（可 brew install python@3.13 后重跑）"; }
+  installer -pkg "$tmp/python313.pkg" -target / \
+    || { rm -rf "$tmp"; die "Python 3.13 静默安装失败（可 brew install python@3.13 后重跑）"; }
+  rm -rf "$tmp"
+  PY3=$(find_py313) || PY3=/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
+  [ -x "$PY3" ] || die "Python 3.13 安装后仍未找到，请手动检查"
+fi
+printf 'ok  python3.13: %s\n' "$PY3"
 
 step "install to $dest"
 mkdir -p /Library/SkyOneCode
@@ -66,9 +112,12 @@ cat <<USAGE
 Installed. Quick start:
 
   source /Library/SkyOneCode/pytorch-sm75/env.sh
-  python3 -c 'import torch; print(torch.__version__, torch.cuda.get_device_name(0))'
+  python3.13 -c 'import torch; print(torch.__version__, torch.cuda.get_device_name(0))'
 
-python3 on PATH must be CPython 3.13 (torch is cp313). The NVRTC vendor cache
+CUDA libraries, sm_75 cubins and the ptxjit/nvrtc_compile workers are provided by
+/Library/SkyOneCode/cuda-sm75 (Hackintosh-cuda-userland package).
+Python 3.13 is required (torch is cp313); if it was missing, this installer
+fetched and silently installed the official python.org 3.13.16 macOS pkg. The NVRTC vendor cache
 under ~/Library/Caches/GeekAudio/NVK-CUDA/ was filled once during install; it
 is per-user and shared across Hackintosh CUDA components.
 To remove: sudo bash /Library/SkyOneCode/pytorch-sm75/uninstall.sh
