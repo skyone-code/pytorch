@@ -69,6 +69,16 @@
 - **`torch.linalg.pinv`（已修）**：tinyblas gemm 的 VK_TIMEOUT 同样是 CB0 窗口问题，renderer 装入系统后连带治愈，22/22 里含 pinv。
 - **driver-repo cubin 重编的 nvJitLink 缓存已就位**：`~/Library/Caches/GeekAudio/NVK-CUDA/nvJitLink-12.9.86/`（SHA 02d3acb5…，`cache-nvjitlink.sh --verify` 过），`make` 内核重编路径恢复可用。
 
+## SDPA sm_75 fp16 head_dim=64 快速路径（2026-12-16）
+
+- 位置：ATen `aten/src/ATen/native/transformers/cuda/attention.cu` 的 `_efficient_attention_forward`，存档补丁 `support/pytorch-sm75-sdpa-fmha-f16-d64.patch`（对 `src/` 以 `-p1` 应用；同一补丁含 `torch/backends/cuda/__init__.py` 的 `has_nvk_sm75_fmha = True`，App 侧据此判断栈层已带快速路径）。
+- 实现：`nvk_fmha_f16_d64_kernel` 使用 sm_75 `mma.sync.aligned.m16n8k8` tensor core + 在线 softmax，支持任意 stride 的 q/k/v（仅要求最后一维连续），输出 `[B, M, H, 64]` 供外层 `transpose(1,2)`。
+- 触发条件：CUDA + fp16 q/k/v、`K=Kv=64`、`NoCustomMask`（非 causal）、无 bias/dropout/seqstart/window、`compute_logsumexp=false`、推理态（`no_grad` 或输入均无需梯度），且设备为 sm_75；其余全部原路回退。
+- **踩坑要点**：`compile-cu-object` 会给未声明 bounds 的 entry 自动加 `.maxntid 1024,1,1`，迫使本 kernel 压到 64 寄存器并溢出；源码声明 `__launch_bounds__(128, 1)` 后恢复约 1.4 ms（形状 B=60,H=8,M=N=801,d=64，相对原 mem-efficient 约 2.2 ms 约 1.55x，MATH 约 12.4 ms；2026-12-16 本机复测）。
+- 单算子验收：同形状默认 SDPA 约 1.4 ms，输出与 `nvk_fast_ops.fmha_f16_d64` 逐位一致，相对 MATH max diff 2.44e-4；Nq/Nk 不等长、65/64/1、非 64 对齐、bias/causal/fp32/bf16 回退与反向路径均通过冒烟；非连续 stride 输入、自定义 scale、CUDA Graph 捕获重放（maxdiff 0）均通过。
+- MSST 引擎模型侧不再绕过 SDPA 调 `nvk_fast_ops.attention_f16_d64`，改回 `Attend`/`F.scaled_dot_product_attention`，由本栈层直接接管。
+- 发行包：已按标准名重打 `dist/Hackintosh-cuda-pytorch-v2.8.0-sm75.zip`（SHA256 `525e914ecaa92689a3f784c2948fafc164055e9e7d9a7ef90b1391d84a293a99`，145,506,765 B；`libtorch_cuda` `8243820e…`），并已安装覆盖 `/Library/SkyOneCode/pytorch-sm75`。
+
 ## 仍存限制
 
 - **`torch.compile`**：Dynamo 捕获 + `backend="eager"` / `"aot_eager"` 的前向与反向已验证通过（loss 与未编译逐位一致）。`backend="inductor"` 不可用——报 `TritonMissing`：macOS 没有 triton 轮子，且 inductor 的 GPU 代码生成只产出 SASS（`ptxas`），Vulkan 后端无法执行。
@@ -77,5 +87,5 @@
 
 ## 仓库结构（git 跟踪范围）
 
-跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、6 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头；sm_75 SDPA fp16 训练回退见 `pytorch-sm75-sdpa-fp16-training-fallback.patch`）、`tests/`（验收脚本权威副本）。
+跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、7 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头；sm_75 SDPA fp16 训练回退见 `pytorch-sm75-sdpa-fp16-training-fallback.patch`，推理快速路径见 `pytorch-sm75-sdpa-fmha-f16-d64.patch`）、`tests/`（验收脚本权威副本）。
 忽略（本机重建）：`src/`（torch 浅克隆，见 fetch-deps）、`build/`（CMake 现场与日志）、`pyroot/`（721MB 产物）、`sdk/`、`vendor/`、`cmake-nvk/`（cmake 4.5.1 副本，patch 在 support/ 有存档）。
