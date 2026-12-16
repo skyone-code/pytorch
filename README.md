@@ -73,8 +73,9 @@
 
 - **`torch.compile`**：Dynamo 捕获 + `backend="eager"` / `"aot_eager"` 的前向与反向已验证通过（loss 与未编译逐位一致）。`backend="inductor"` 不可用——报 `TritonMissing`：macOS 没有 triton 轮子，且 inductor 的 GPU 代码生成只产出 SASS（`ptxas`），Vulkan 后端无法执行。
 - `torch.linalg.svd` 的 `driver='gesvd'` 现在支持 m ≤ 256、n ≤ 64（`gesvd_abi.h` 里宿主侧上限，本次由 32/16 放宽，64×32 实测残差 1.3e-05）；更大尺寸请用默认的 `gesvdj`，那条路没有形状上限。
+- **SDPA fp16 训练反向（sm_75，绕过，根因未定位）**：mem-efficient attention 的 `fmha_cutlassB_f16_aligned_64x64_k64_sm75` 在 sm_75 上提交后 GPU 永不完成（f16 前向、f32 反向正常）。当前兜底：`sdp_utils.cpp::can_use_mem_efficient_attention` 对 sm_75+half+需要梯度改走 MATH 后端；`attention_backward.cu` 入口对显式 EFFICIENT 后端快速 `TORCH_CHECK` 提示改用 math，避免挂死上下文；推理不命中，仍走 mem-efficient（512×64 实测 0.37 ms vs math 1.70 ms）。补丁见 `support/pytorch-sm75-sdpa-fp16-training-fallback.patch`，完整记录与复查入手点见 `~/nvidia-macos/90-共享/文档/待根治-绕过记录.md` 第 1 条。
 
 ## 仓库结构（git 跟踪范围）
 
-跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、5 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头）、`tests/`（验收脚本权威副本）。
+跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、6 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头；sm_75 SDPA fp16 训练回退见 `pytorch-sm75-sdpa-fp16-training-fallback.patch`）、`tests/`（验收脚本权威副本）。
 忽略（本机重建）：`src/`（torch 浅克隆，见 fetch-deps）、`build/`（CMake 现场与日志）、`pyroot/`（721MB 产物）、`sdk/`、`vendor/`、`cmake-nvk/`（cmake 4.5.1 副本，patch 在 support/ 有存档）。

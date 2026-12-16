@@ -1,0 +1,56 @@
+diff --git a/aten/src/ATen/native/transformers/cuda/attention_backward.cu b/aten/src/ATen/native/transformers/cuda/attention_backward.cu
+index 8940bea..f0e8656 100644
+--- a/aten/src/ATen/native/transformers/cuda/attention_backward.cu
++++ b/aten/src/ATen/native/transformers/cuda/attention_backward.cu
+@@ -296,6 +296,23 @@ _efficient_attention_backward(
+   if (!grad_out_.defined()) {
+     return std::make_tuple(Tensor{}, Tensor{}, Tensor{}, Tensor{});
+   }
++#if defined(USE_CUDA)
++  // sm_75 (Turing) on this CUDA stack: the cutlass fmha fp16 backward kernel
++  // never completes (forward is fine). Fail fast instead of hanging the GPU
++  // context; the default selector already routes fp16 training to math on
++  // these devices, so this only catches explicit efficient-backend calls.
++  if (query.is_cuda() && query.scalar_type() == at::kHalf) {
++    auto* dprop = at::cuda::getDeviceProperties(query.device().index());
++    if (dprop->major == 7 && dprop->minor == 5) {
++      TORCH_CHECK(
++          false,
++          "_efficient_attention_backward: fp16 mem-efficient attention backward "
++          "is not supported on sm_75 (Turing); use the math SDPA backend for "
++          "fp16 training (torch.backends.cuda.enable_mem_efficient_sdp(False) "
++          "or torch.nn.attention.sdpa_kernel(SDPBackend.MATH)).");
++    }
++  }
++#endif
+   // This path is used when we directly call _efficient_attention_forward
+   // from python.
+   // This is needed because SaveVariable automatically converts
+diff --git a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+index 45b4cf1..901472b 100644
+--- a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
++++ b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+@@ -801,6 +801,23 @@ bool can_use_mem_efficient_attention(sdp_params const& params, bool debug) {
+   if (dprop->major >= 8) {
+     return check_tensor_dtype(params, greater_than_or_equal_sm80_mem_efficient_dtypes, debug);
+   }
++  // Turing (sm_75) on this CUDA stack: the cutlass fmha fp16 backward kernel
++  // never completes (forward runs fine). Keep the efficient kernel for
++  // inference/no-grad, but when autograd will need backward route fp16 to the
++  // math backend instead of hanging the context. FP32 backward is unaffected.
++  if (dprop->major == 7 && dprop->minor == 5 &&
++      params.query.scalar_type() == at::kHalf &&
++      at::GradMode::is_enabled() &&
++      (params.query.requires_grad() || params.key.requires_grad() ||
++       params.value.requires_grad() ||
++       (params.attn_mask.has_value() && params.attn_mask->requires_grad()))) {
++    if (debug) {
++      TORCH_WARN(
++          "Memory efficient attention fp16 backward is not available on sm_75 "
++          "with this CUDA stack; selecting the math backend for fp16 training.");
++    }
++    return false;
++  }
+ #endif
+   return check_tensor_dtype(params, less_than_sm80_mem_efficient_dtypes, debug);
+ }
