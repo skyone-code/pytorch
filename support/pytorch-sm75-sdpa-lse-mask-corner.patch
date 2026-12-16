@@ -1,0 +1,26 @@
+diff --git a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+index 45b4cf1..e0a2829 100644
+--- a/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
++++ b/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+@@ -756,6 +756,21 @@ bool can_use_mem_efficient_attention(sdp_params const& params, bool debug) {
+     }
+   }
+ 
++  // The mem-efficient forward only computes log-sum-exp when q/k/v require
++  // grad (should_compute_logsumexp in attention.cpp). With a trainable
++  // attn_mask alone (q/k/v detached) the backward would run without an LSE
++  // ("LSE is not correctly aligned"); route that corner to the math backend.
++  if (params.attn_mask.has_value() && params.attn_mask->requires_grad() &&
++      !(params.query.requires_grad() || params.key.requires_grad() ||
++        params.value.requires_grad())) {
++    if (debug) {
++      TORCH_WARN(
++          "Memory efficient attention requires grad on q/k/v when attn_mask "
++          "requires grad; selecting the math backend for this corner.");
++    }
++    return false;
++  }
++
+   if (has_for_nested_inputs(params)) {
+     constexpr auto nested_constraints = c10::array_of<bool (*)(sdp_params const&, bool)>(
+ #ifndef USE_ROCM  // ME and FA shares backend on ROCM and thus supports training

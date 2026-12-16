@@ -68,6 +68,9 @@
 - **jiterator INTERNAL_ERROR（已修通，2026-12-13）**：三层叠加——`nvrtc_compile` worker 未装进 targets/sm_75/lib/、vendor NVRTC 缓存整机缺失、官方 12.9.86 对 sm_XX（SASS 路径）的 program log 结尾吐双 NUL 被 wire 协议拒绝。修复 = worker 入 targets + `cache-nvrtc.py` 填缓存 + `nvrtc_vendor.c collect_log` 清洗内嵌 NUL。`prod`/`det`/`slogdet` 全通。
 - **`torch.linalg.pinv`（已修）**：tinyblas gemm 的 VK_TIMEOUT 同样是 CB0 窗口问题，renderer 装入系统后连带治愈，22/22 里含 pinv。
 - **driver-repo cubin 重编的 nvJitLink 缓存已就位**：`~/Library/Caches/GeekAudio/NVK-CUDA/nvJitLink-12.9.86/`（SHA 02d3acb5…，`cache-nvjitlink.sh --verify` 过），`make` 内核重编路径恢复可用。
+- **SDPA fp16 训练反向挂死（sm_75，已根治，2026-12-17）**：当时推测为「backward kernel 用超量 local frame / 同步原语导致挂死」——**误判**。真根因在构建产物：`build/torch` 里 47 个 mem_eff_attention kernel 对象 + 4 个 cutlass 对象（`ScaledGroupMM` / `MixedDtypesLinear` / `GroupMM` / `RowwiseScaledMM`）是 12-14 旧版 `compile-cu-object` 编出的陈旧对象，内嵌 cubin 的 sm75 段带大量 `vprintf` / `__assertfail` 重定位（旧 k32 对象 rela 344 条、rel 176 条其中 vprintf 160 条），加载/执行 sm75 的 cutlassB fp16 backward kernel 时 NVK cubin linker 拒绝或挂死。此前「fp16 反向 k64 挂、前向与 fp32 正常」只是新旧对象混装的假象（k64 恰好刚被重编过，sm75 段只剩编译器 helper 的少量重定位）。修复 = 删除全部陈旧 `.cu.o` 重编（51 个对象）并重链接 `libtorch_cuda.dylib`（新版 `compile-cu-object` 带 `__CUDACC_VER_*__` 宏）。同时修掉一个独立问题：`attn_mask` 单独 requires_grad（q/k/v 都不需要梯度）时 `should_compute_logsumexp` 返回 false，前向不写 LSE，反向 `check_supported` 报 `LSE is not correctly aligned (strideH)`——`sdp_utils.cpp::can_use_mem_efficient_attention` 对该 corner 回退 math（补丁 `support/pytorch-sm75-sdpa-lse-mask-corner.patch`；原 `pytorch-sm75-sdpa-fp16-training-fallback.patch` 的 math 回退与 `attention_backward.cu` 拦截已撤销）。
+  验证：13 个形状 fp16/fp32 默认 SDPA 训练前反向 vs math 参考（fwd max diff ≤0.001、dq/dk/dv ≤0.002、全 finite），causal 5 形状 + bias 需梯度 3 形状全过（≤0.0039）；`90-共享/artifacts/probes/sdpa_fp16_training_grad_test.py` 全部 OK（默认 fp16 训练走 `fmha_cutlassF/B_f16_aligned_64x64_rf/k32_sm75`，显式 efficient f16 grad 0.01 s 完成）。
+  发行包：2026-12-17 重打 `dist/Hackintosh-cuda-pytorch-v2.8.0-sm75.zip`（145,401,671 B，SHA256 `e1dc4d465c50fdcc11fdcd672485e7228e285f83648944b287cb3cdd5984d9ef`，`libtorch_cuda` `aeac22c0…`），并已安装覆盖 `/Library/SkyOneCode/pytorch-sm75`。
 
 ## SDPA sm_75 fp16 head_dim=64 快速路径（2026-12-16）
 
@@ -77,15 +80,14 @@
 - **踩坑要点**：`compile-cu-object` 会给未声明 bounds 的 entry 自动加 `.maxntid 1024,1,1`，迫使本 kernel 压到 64 寄存器并溢出；源码声明 `__launch_bounds__(128, 1)` 后恢复约 1.4 ms（形状 B=60,H=8,M=N=801,d=64，相对原 mem-efficient 约 2.2 ms 约 1.55x，MATH 约 12.4 ms；2026-12-16 本机复测）。
 - 单算子验收：同形状默认 SDPA 约 1.4 ms，输出与 `nvk_fast_ops.fmha_f16_d64` 逐位一致，相对 MATH max diff 2.44e-4；Nq/Nk 不等长、65/64/1、非 64 对齐、bias/causal/fp32/bf16 回退与反向路径均通过冒烟；非连续 stride 输入、自定义 scale、CUDA Graph 捕获重放（maxdiff 0）均通过。
 - MSST 引擎模型侧不再绕过 SDPA 调 `nvk_fast_ops.attention_f16_d64`，改回 `Attend`/`F.scaled_dot_product_attention`，由本栈层直接接管。
-- 发行包：已按标准名重打 `dist/Hackintosh-cuda-pytorch-v2.8.0-sm75.zip`（SHA256 `525e914ecaa92689a3f784c2948fafc164055e9e7d9a7ef90b1391d84a293a99`，145,506,765 B；`libtorch_cuda` `8243820e…`），并已安装覆盖 `/Library/SkyOneCode/pytorch-sm75`。
+- 发行包：2026-12-16 首打 `dist/Hackintosh-cuda-pytorch-v2.8.0-sm75.zip`（SHA256 `525e914ecaa92689a3f784c2948fafc164055e9e7d9a7ef90b1391d84a293a99`，145,506,765 B；`libtorch_cuda` `8243820e…`）；2026-12-17 因反向挂死修复重打（见「已修复的缺口」末条），并已安装覆盖 `/Library/SkyOneCode/pytorch-sm75`。
 
 ## 仍存限制
 
 - **`torch.compile`**：Dynamo 捕获 + `backend="eager"` / `"aot_eager"` 的前向与反向已验证通过（loss 与未编译逐位一致）。`backend="inductor"` 不可用——报 `TritonMissing`：macOS 没有 triton 轮子，且 inductor 的 GPU 代码生成只产出 SASS（`ptxas`），Vulkan 后端无法执行。
 - `torch.linalg.svd` 的 `driver='gesvd'` 现在支持 m ≤ 256、n ≤ 64（`gesvd_abi.h` 里宿主侧上限，本次由 32/16 放宽，64×32 实测残差 1.3e-05）；更大尺寸请用默认的 `gesvdj`，那条路没有形状上限。
-- **SDPA fp16 训练反向（sm_75，绕过，根因未定位）**：mem-efficient attention 的 `fmha_cutlassB_f16_aligned_64x64_k64_sm75` 在 sm_75 上提交后 GPU 永不完成（f16 前向、f32 反向正常）。当前兜底：`sdp_utils.cpp::can_use_mem_efficient_attention` 对 sm_75+half+需要梯度改走 MATH 后端；`attention_backward.cu` 入口对显式 EFFICIENT 后端快速 `TORCH_CHECK` 提示改用 math，避免挂死上下文；推理不命中，仍走 mem-efficient（512×64 实测 0.37 ms vs math 1.70 ms）。补丁见 `support/pytorch-sm75-sdpa-fp16-training-fallback.patch`，完整记录与复查入手点见 `~/nvidia-macos/90-共享/文档/待根治-绕过记录.md` 第 1 条。
 
 ## 仓库结构（git 跟踪范围）
 
-跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、7 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头；sm_75 SDPA fp16 训练回退见 `pytorch-sm75-sdpa-fp16-training-fallback.patch`，推理快速路径见 `pytorch-sm75-sdpa-fmha-f16-d64.patch`）、`tests/`（验收脚本权威副本）。
+跟踪：`README.md`、`env.sh`、编号构建脚本（15/16/20/30/40）、`fetch-deps*.sh`、`support/`（cmake 规则、7 个 patch、graph_cache.py、nvrtc/nvml/cudnn 头；sm_75 SDPA 推理快速路径见 `pytorch-sm75-sdpa-fmha-f16-d64.patch`，attn_mask 单独需梯度的 LSE corner 回退见 `pytorch-sm75-sdpa-lse-mask-corner.patch`）、`tests/`（验收脚本权威副本）。
 忽略（本机重建）：`src/`（torch 浅克隆，见 fetch-deps）、`build/`（CMake 现场与日志）、`pyroot/`（721MB 产物）、`sdk/`、`vendor/`、`cmake-nvk/`（cmake 4.5.1 副本，patch 在 support/ 有存档）。
