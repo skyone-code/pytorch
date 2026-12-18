@@ -1,15 +1,15 @@
 #!/bin/bash
 # Stage a Hackintosh-cuda-pytorch release tree and cut the distributable zip.
-# Run this on the build machine after a torch build round whose CUDA libs came
-# from the SAME driver-repo targets/sm_75 round (ABI pairing is a hard rule:
-# torch links against that round's lib set, which now ships in the separate
-# Hackintosh-cuda-userland package instead of inside this zip).
+# Run this on the build machine after a torch build round.
 #
-# Usage:  bash package/stage-pytorch.sh <version> [targets-lib-dir]
+# PyTorch is decoupled from the CUDA userland release cadence: this script
+# never inspects the userland (no driver-repo targets lookup, no commit or
+# libcuda_nvk SHA in VERSION, no version pairing).  The package only requires
+# that some Hackintosh-cuda-userland is installed at runtime; install.sh and
+# env.sh check the install path for libcuda_nvk.dylib and nothing else.
+#
+# Usage:  bash package/stage-pytorch.sh <version>
 #         <version>  e.g. 2.8.0 (used in dir/zip name and VERSION)
-#         targets    default: first of ../driver-repo, ../../02-CUDA用户态包/driver-repo,
-#                    $HOME/nvidia-macos/02-CUDA用户态包/driver-repo that has targets/sm_75/lib;
-#                    read only for VERSION provenance (expected libcuda_nvk SHA)
 #
 # Output: dist/Hackintosh-cuda-pytorch-v<version>-sm75/  (staged tree + SHA256SUMS)
 #         dist/Hackintosh-cuda-pytorch-v<version>-sm75.zip
@@ -21,23 +21,12 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
-version=${1:?usage: stage-pytorch.sh <version> [targets-lib-dir]}
-if [ $# -ge 2 ]; then
-  targets=$2
-else
-  targets=""
-  for cand in "$repo_root/../driver-repo" "$repo_root/../../02-CUDA用户态包/driver-repo" "$HOME/nvidia-macos/02-CUDA用户态包/driver-repo"; do
-    [ -d "$cand/targets/sm_75/lib" ] || continue
-    targets=$(cd "$cand/targets/sm_75/lib" && pwd -P)
-    break
-  done
-fi
+version=${1:?usage: stage-pytorch.sh <version>}
 stage="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75"
 
 step() { printf '\n== %s\n' "$*"; }
 die()  { printf 'STOP: %s\n' "$*" >&2; exit 1; }
 
-[ -d "$targets" ] || die "targets lib dir not found: $targets (pass it explicitly)"
 [ -d "$repo_root/pyroot/torch" ] || die "pyroot/torch missing; run the build first (see README)"
 
 step "torch version from pyroot"
@@ -48,7 +37,7 @@ import torch.version
 print(torch.version.__version__)
 PY
 )
-echo "torch $torch_ver / targets: $targets"
+echo "torch $torch_ver"
 
 step "stage tree at $stage"
 rm -rf "$stage"
@@ -114,23 +103,15 @@ if find "$stage" -name 'libcuda_nvk.dylib' -o -name '*.sm_75.cubin' -o -name 'pt
   die "staged tree contains CUDA userland files; they belong in Hackintosh-cuda-userland"
 fi
 
-step "VERSION provenance"
-driver_repo=""
-for cand in "$repo_root/../driver-repo" "$repo_root/../../02-CUDA用户态包/driver-repo" "$HOME/nvidia-macos/02-CUDA用户态包/driver-repo"; do
-  [ -d "$cand/.git" ] && { driver_repo=$cand; break; }
-done
-drv_commit=$(git -C "$driver_repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
-targets_libcuda_sha=$(shasum -a 256 "$targets/libcuda_nvk.dylib" 2>/dev/null | cut -d' ' -f1 || true)
+step "VERSION"
 cat > "$stage/VERSION" <<EOF
 version: $version
 torch: $torch_ver
 python: cp313 (user-provided)
 targets: sm_75
-driver-repo commit of CUDA lib round: $drv_commit
-cuda userland: external, /Library/SkyOneCode/cuda-sm75 (Hackintosh-cuda-userland-v*-sm75); not bundled
-expected libcuda_nvk of that round: ${targets_libcuda_sha:-unknown}
+cuda userland: external, /Library/SkyOneCode/cuda-sm75 (Hackintosh-cuda-userland);
+               not bundled and not version-paired (any installed userland works)
 kernels: provided by the CUDA userland package (not bundled)
-libvulkan renderer pairing: see driver release notes (>= sm_75 CB0 window fix)
 EOF
 cat "$stage/VERSION"
 
@@ -150,9 +131,8 @@ shasum -a 256 "$zip_path" | tee "$zip_path.sha256"
 cat <<NOTE
 
 Staging complete. Before publishing remember:
-- this zip no longer bundles CUDA libs/cubins; users must install the matching
-  Hackintosh-cuda-userland-v*-sm75 package into /Library/SkyOneCode/cuda-sm75
-  (install.sh checks it and stops when missing)
-- the userland round in VERSION (libcuda_nvk SHA) must match the userland
-  package that is published alongside
+- this zip no longer bundles CUDA libs/cubins; users must have a
+  Hackintosh-cuda-userland package installed at /Library/SkyOneCode/cuda-sm75
+  (install.sh checks the path and stops when missing)
+- no userland version pairing: repack pytorch only when torch itself changes
 NOTE
