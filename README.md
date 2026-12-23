@@ -1,4 +1,4 @@
-# pytorch-at75 — PyTorch 2.8 CUDA 在 sm_75（TU104）上的构建树
+# pytorch-sm75 — PyTorch 2.8 CUDA 在 sm_75（TU104）上的构建树
 
 目标：把上游 Hackintosh-cuda 已验证的「PyTorch 2.8 + 自研 CUDA 用户态」链路
 （原实验在 RTX 3080 / sm_86）移植到本机 RTX 2070 Super Max-Q（sm_75）。
@@ -22,7 +22,7 @@
 
 ## 重启后恢复
 
-1. `cd ~/nvidia-macos/pytorch-at75 && . ./env.sh`
+1. `cd ~/nvidia-macos/pytorch-sm75 && . ./env.sh`
 2. 配置：`./20-configure.sh`（生成 `build/torch`）
 3. 头软链：`./15-cudnn-headers.sh` 与 `./16-extra-headers.sh`（均幂等，重建 toolkit 后必须跑）
 4. 构建：`./30-build.sh`（封装 `cmake --build build/torch --target torch_python`，默认 6 路；空载可直接 `JOBS=12 ./30-build.sh`，实测 swap 恒为 0）

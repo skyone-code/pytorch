@@ -3,7 +3,7 @@
 # 与 cuda-userland/env.sh 同源，只是把 SDK 指向本目录组装的全库版本。
 set -eu
 
-PT=/Users/skyone/nvidia-macos/pytorch-at75
+PT=/Users/skyone/nvidia-macos/pytorch-sm75
 AI=/Users/skyone/nvidia-macos/cuda-userland
 LLVM19=/Users/skyone/WorkBuddy/2026-11-24-13-27-12/toolchain/llvm19
 DEPS=$AI/deps/nvidia
