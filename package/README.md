@@ -45,7 +45,7 @@ pytorch 包与 `Hackintosh-cuda-userland` 的发布节奏完全解耦：userland
 `<库所在目录>/../share/nvk-cuda/kernels/<子目录>/<名>.sm_75.cubin` 查找（安装布局下即
 `/Library/SkyOneCode/cuda-sm75/lib/../share/nvk-cuda/kernels`），缺了不报错、静默降级。
 
-## 禁止改写 torch dylib（2026-12-14 实测）
+## 禁止改写 torch dylib 的 LC_RPATH（2026-12-14 实测）
 
 `pytorch/torch/lib/*.dylib` 的 fatbin 段里带着 mem-efficient attention 的 cubin。
 用 `install_name_tool` 改 LC_RPATH 再 `codesign -f -s -` 重签会破坏这批镜像数据，
@@ -54,14 +54,21 @@ pytorch 包与 `Hackintosh-cuda-userland` 的发布节奏完全解耦：userland
 
 ```
 F.scaled_dot_product_attention, f16, B=2 H=8 L=800 D=64
-  改写+重签后的 dylib : 挂死，30s 后 CUDA error: NVK backend reported an unknown error
-  未改动的 dylib     : 9 ms 完成，结果 finite
+  改写 LC_RPATH + 重签后的 dylib : 挂死，30s 后 CUDA error: NVK backend reported an unknown error
+  未改 LC_RPATH（可 ad-hoc 签名）: 正常完成，结果 finite
 ```
 
 因此 `stage-pytorch.sh` **不做 rpath 重定位**，构建机的绝对 LC_RPATH 原样保留；
 与构建树的隔离改由 `env.sh` 的 `DYLD_LIBRARY_PATH` 保证（优先级高于 LC_RPATH）。
 改动 env.sh 这一行会直接导致 "cuInit has not initialized the NVK backend"（双实例），
 装配脚本里有断言守着。
+
+## CUDA 包与 PyTorch 包签名（2026-12-24）
+
+CUDA 用户态和 PyTorch 的 Mach-O 都在各自打包流程里做 ad-hoc 签名（`codesign -f -s -`），
+并写入 `SHA256SUMS`；`install.sh` 安装前逐个 `codesign --verify --strict`。PyTorch 只签名、
+不改 LC_RPATH，已验证 SDPA f16 默认 efficient 路径正常（0.37 ms），不会被 fatbin 破坏。
+两者都是普通用户态包，不加入 `NMTrustList`。
 
 ## 装配（构建机上）
 

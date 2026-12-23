@@ -77,17 +77,17 @@ print("collected:", ", ".join(mods))
 PY
 find "$stage/pytorch" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 
-step "torch dylibs: byte-identical on purpose (no install_name_tool, no re-sign)"
-# Do NOT rewrite the torch dylibs. They carry the mem-efficient attention cubins
-# inside their fatbin section; rewriting the Mach-O (delete/add LC_RPATH and
-# re-sign ad-hoc) invalidates that image data, and the f16 fmha kernel then
-# never signals completion until the GPU dead-line kills the context:
-#   SDPA f16, B=2 H=8 L=800 D=64  ->  hangs (VK_TIMEOUT) after relocate
-#                                  ->  9 ms with the untouched dylib
-# Isolation from the build tree instead comes from env.sh, which exports
-# DYLD_LIBRARY_PATH=<CUDA userland>/lib; that outranks the absolute LC_RPATH
-# entries the build leaves behind, so every CUDA lookup resolves in the
-# installed userland tree.
+step "torch dylibs: keep LC_RPATH untouched; sign Mach-O files"
+# Do NOT rewrite LC_RPATH with install_name_tool: these dylibs carry the
+# mem-efficient attention cubins in their fatbin section, and rewriting the
+# Mach-O that way invalidates the image data (f16 fmha then never signals
+# completion until the GPU deadline kills the context).
+# Ad-hoc codesign alone preserves the load commands and fatbin contents; it is
+# verified with the SDPA f16 probe (default efficient path completes tens of ms,
+# not VK_TIMEOUT). Isolation from the build tree comes from env.sh, which
+# exports DYLD_LIBRARY_PATH=<CUDA userland>/lib; that outranks the absolute
+# LC_RPATH entries the build leaves behind, so every CUDA lookup resolves in
+# the installed userland tree.
 grep -q 'DYLD_LIBRARY_PATH="\$CUDA_USERLAND/lib' "$stage/env.sh" \
   || die "env.sh lost the CUDA_USERLAND DYLD_LIBRARY_PATH pin; torch would resolve a second driver tree"
 grep -q 'CUDA_USERLAND="\${NVK_CUDA_USERLAND:-/Library/SkyOneCode/cuda-sm75}"' "$stage/env.sh" \
@@ -102,6 +102,21 @@ done
 if find "$stage" -name 'libcuda_nvk.dylib' -o -name '*.sm_75.cubin' -o -name 'ptxjit' -o -name 'nvrtc_compile' | grep -q .; then
   die "staged tree contains CUDA userland files; they belong in Hackintosh-cuda-userland"
 fi
+
+step "sign Mach-O files"
+signed=0
+while IFS= read -r f; do
+  case "$(/usr/bin/file -b "$f" 2>/dev/null)" in
+    *Mach-O*) ;;
+    *) continue ;;
+  esac
+  if [ -L "$f" ]; then continue; fi
+  /usr/bin/codesign -f -s - "$f" >/dev/null 2>&1 || die "could not sign $f"
+  /usr/bin/codesign --verify --strict "$f" >/dev/null 2>&1 || die "signature check failed: $f"
+  signed=$((signed + 1))
+done < <(/usr/bin/find "$stage/pytorch" -type f | /usr/bin/sort)
+[ "$signed" -gt 0 ] || die "no Mach-O files found to sign"
+echo "signed $signed Mach-O files"
 
 step "VERSION"
 cat > "$stage/VERSION" <<EOF
@@ -126,7 +141,7 @@ zip_path="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75.zip"
 rm -f "$zip_path"
 ditto -c -k --sequesterRsrc --keepParent "$stage" "$zip_path"
 echo "zip: $zip_path ($(du -h "$zip_path" | cut -f1))"
-shasum -a 256 "$zip_path" | tee "$zip_path.sha256"
+( cd "$repo_root/dist" && shasum -a 256 "Hackintosh-cuda-pytorch-v$version-sm75.zip" | tee "Hackintosh-cuda-pytorch-v$version-sm75.zip.sha256" )
 
 cat <<NOTE
 

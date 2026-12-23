@@ -25,6 +25,20 @@ shasum -a 256 -c SHA256SUMS --quiet || die "integrity check failed; do not insta
 step "target sanity"
 [ "$(uname)" = Darwin ] && [ "$(uname -m)" = x86_64 ] || die "Intel x86_64 macOS required"
 
+step "signature check"
+signed=0
+while IFS= read -r f; do
+  case "$(/usr/bin/file -b "$f" 2>/dev/null)" in
+    *Mach-O*) ;;
+    *) continue ;;
+  esac
+  if [ -L "$f" ]; then continue; fi
+  /usr/bin/codesign --verify --strict "$f" >/dev/null 2>&1 || die "unsigned or invalid Mach-O signature: ${f#"$here/"}"
+  signed=$((signed + 1))
+done < <(/usr/bin/find "$here/pytorch" -type f | /usr/bin/sort)
+[ "$signed" -gt 0 ] || die "no Mach-O files found to verify"
+echo "ok  $signed Mach-O files carry valid signatures"
+
 step "CUDA userland check"
 [ -f /Library/SkyOneCode/cuda-sm75/lib/libcuda_nvk.dylib ] \
   || die "CUDA userland missing at /Library/SkyOneCode/cuda-sm75; install Hackintosh-cuda-userland-v*-sm75 first (this package no longer bundles CUDA libraries)"
