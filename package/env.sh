@@ -1,5 +1,5 @@
 #!/bin/sh
-# Hackintosh-cuda-pytorch runtime environment — self-locating; source this file.
+# cuda-torch runtime environment — self-locating; source this file.
 # Sets PYTHONPATH to the bundled torch tree and pins the dynamic loader to the
 # shared CUDA userland (/Library/SkyOneCode/cuda-sm75/lib) from the separate
 # Hackintosh-cuda-userland package. This package no longer bundles CUDA libs,
@@ -15,7 +15,7 @@ export PYTHONPATH="$_PT_HOME/pytorch${PYTHONPATH:+:$PYTHONPATH}"
 # NVK_CUDA_USERLAND overrides the userland root (testing a staged tree only).
 CUDA_USERLAND="${NVK_CUDA_USERLAND:-/Library/SkyOneCode/cuda-sm75}"
 if [ ! -f "$CUDA_USERLAND/lib/libcuda_nvk.dylib" ]; then
-  echo "Hackintosh-cuda-pytorch: CUDA userland not found at $CUDA_USERLAND;" \
+  echo "cuda-torch: CUDA userland not found at $CUDA_USERLAND;" \
        "install Hackintosh-cuda-userland-v*-sm75 first" >&2
 fi
 export DYLD_LIBRARY_PATH="$CUDA_USERLAND/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"

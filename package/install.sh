@@ -1,5 +1,5 @@
 #!/bin/bash
-# Hackintosh-cuda-pytorch installer template: verify integrity, install to
+# cuda-torch installer template: verify integrity, install to
 # /Library/SkyOneCode/pytorch-sm75 (root:wheel), then fill the NVRTC vendor
 # cache and run a GPU smoke test as the invoking user.
 # Requires: the LAPQC71 NVIDIA driver (kext + renderer) already installed,

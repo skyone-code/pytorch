@@ -1,4 +1,4 @@
-# Hackintosh-cuda-pytorch 发行包模板
+# cuda-torch 发行包模板
 
 把本仓库构建产物固化成发行 zip：只带 torch 树与运行脚本，**自带 CUDA 用户态已剥离**——
 CUDA 13 库、sm_75 cubin、ptxjit / nvrtc_compile worker 统一由 `Hackintosh-cuda-userland-*-sm75`
@@ -7,7 +7,7 @@ CUDA 13 库、sm_75 cubin、ptxjit / nvrtc_compile worker 统一由 `Hackintosh-
 ## 包布局
 
 ```
-Hackintosh-cuda-pytorch-v<版本>-sm75/
+cuda-torch-v<版本>-x86_64/
   install.sh          sudo 安装到 /Library/SkyOneCode/pytorch-sm75（root:wheel）；先检查
                       /Library/SkyOneCode/cuda-sm75/lib/libcuda_nvk.dylib 存在，缺则 STOP
   uninstall.sh        只删自己这棵树，不碰共享 CUDA 用户态
@@ -76,11 +76,11 @@ CUDA 用户态和 PyTorch 的 Mach-O 都在各自打包流程里做 ad-hoc 签�
 bash package/stage-pytorch.sh <版本>
 ```
 
-产出 `dist/Hackintosh-cuda-pytorch-v<版本>-sm75/`（含 SHA256SUMS）与同名 zip（附 .sha256）。
+产出 `dist/cuda-torch-v<版本>-x86_64/`（含 SHA256SUMS）与同名 zip（附 .sha256）。
 sources：`pyroot/`（torch 树）、`python3` 当前环境解析的纯 Python 依赖。
 装配脚本会断言 zip 里没有 lib/、kernels/ 或 CUDA worker。
 
 ## 发布口径（2026-12-15 四包结构）
 
 四包各发独立 release：驱动 / CUDA 用户态（`Hackintosh-cuda-userland-v<版本>-sm75`）/
-llama / pytorch。pytorch 包不自带 CUDA 用户态，安装顺序：驱动 → CUDA 用户态 → llama / pytorch。
+llama / cuda-torch。cuda-torch 包不自带 CUDA 用户态，安装顺序：驱动 → CUDA 用户态 → llama / cuda-torch。

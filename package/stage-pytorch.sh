@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stage a Hackintosh-cuda-pytorch release tree and cut the distributable zip.
+# Stage a cuda-torch release tree and cut the distributable zip.
 # Run this on the build machine after a torch build round.
 #
 # PyTorch is decoupled from the CUDA userland release cadence: this script
@@ -11,8 +11,8 @@
 # Usage:  bash package/stage-pytorch.sh <version>
 #         <version>  e.g. 2.8.0 (used in dir/zip name and VERSION)
 #
-# Output: dist/Hackintosh-cuda-pytorch-v<version>-sm75/  (staged tree + SHA256SUMS)
-#         dist/Hackintosh-cuda-pytorch-v<version>-sm75.zip
+# Output: dist/cuda-torch-v<version>-x86_64/  (staged tree + SHA256SUMS)
+#         dist/cuda-torch-v<version>-x86_64.zip
 #
 # The zip carries ONLY the torch tree + pure-python deps + tools + env/install/
 # smoke/uninstall scripts. No lib/, no kernels/, no workers: those live in the
@@ -22,7 +22,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
 version=${1:?usage: stage-pytorch.sh <version>}
-stage="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75"
+stage="$repo_root/dist/cuda-torch-v$version-x86_64"
 
 step() { printf '\n== %s\n' "$*"; }
 die()  { printf 'STOP: %s\n' "$*" >&2; exit 1; }
@@ -137,11 +137,11 @@ step "SHA256SUMS"
 
 step "cut zip"
 mkdir -p "$repo_root/dist"
-zip_path="$repo_root/dist/Hackintosh-cuda-pytorch-v$version-sm75.zip"
+zip_path="$repo_root/dist/cuda-torch-v$version-x86_64.zip"
 rm -f "$zip_path"
 ditto -c -k --sequesterRsrc --keepParent "$stage" "$zip_path"
 echo "zip: $zip_path ($(du -h "$zip_path" | cut -f1))"
-( cd "$repo_root/dist" && shasum -a 256 "Hackintosh-cuda-pytorch-v$version-sm75.zip" | tee "Hackintosh-cuda-pytorch-v$version-sm75.zip.sha256" )
+( cd "$repo_root/dist" && shasum -a 256 "cuda-torch-v$version-x86_64.zip" | tee "cuda-torch-v$version-x86_64.zip.sha256" )
 
 cat <<NOTE
 

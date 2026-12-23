@@ -1,5 +1,5 @@
 #!/bin/bash
-# Hackintosh-cuda-pytorch uninstaller: removes /Library/SkyOneCode/pytorch-sm75 only.
+# cuda-torch uninstaller: removes /Library/SkyOneCode/pytorch-sm75 only.
 # The shared CUDA userland (/Library/SkyOneCode/cuda-sm75) and other trees under
 # /Library/SkyOneCode are untouched — remove those with their own uninstall.sh.
 set -euo pipefail
