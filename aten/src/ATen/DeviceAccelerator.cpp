@@ -44,7 +44,15 @@ std::optional<c10::DeviceType> getAccelerator(bool checked) {
   DETECT_AND_ASSIGN_ACCELERATOR_COMP(CUDA)
   DETECT_AND_ASSIGN_ACCELERATOR_COMP(XPU)
   DETECT_AND_ASSIGN_ACCELERATOR_COMP(HIP)
-  DETECT_AND_ASSIGN_ACCELERATOR_COMP(MPS)
+  // NVK (Darwin CUDA): USE_MPS defaults to ON on macOS, so this binary always has
+  // both the CUDA and the MPS backend compiled in. CUDA must win here; letting MPS
+  // run through DETECT_AND_ASSIGN_ACCELERATOR_COMP would trip
+  // "Cannot have both MPS and cuda." on every autograd backward call. MPS is only
+  // considered when CUDA is not built, which keeps the upstream invariant for
+  // every other configuration.
+  if (!device_type.has_value() && at::detail::getMPSHooks().isBuilt()) {
+    device_type = kMPS;
+  }
   DETECT_AND_ASSIGN_ACCELERATOR_COMP(HPU)
   if (checked) {
     TORCH_CHECK(

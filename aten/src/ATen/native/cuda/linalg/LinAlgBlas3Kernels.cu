@@ -652,7 +652,11 @@ batched_panel_colserial_fused_kernel(
   constexpr int NWARPS = BS / 32;
   __shared__ real_t sdata[NWARPS];
   __shared__ int sidx[NWARPS];
-  __shared__ scalar_t sdiag;
+  // c10::complex has default member initializers, so declaring the shared
+  // scalar directly triggers clang's "initialization is not supported for
+  // __shared__ variables". Use aligned raw storage and bind a reference.
+  __shared__ __align__(alignof(scalar_t)) unsigned char sdiag_storage[sizeof(scalar_t)];
+  scalar_t& sdiag = *reinterpret_cast<scalar_t*>(sdiag_storage);
 
   int batch = blockIdx.z;
   auto* A = dA + batch * matrix_stride;

@@ -219,7 +219,11 @@ struct ReduceConfig {
 std::ostream& operator<<(std::ostream& out, const ReduceConfig& config);
 
 template<int nt, int output_vec_size, typename R>
+#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
+C10_LAUNCH_BOUNDS_1(nt)
+#else
 C10_LAUNCH_BOUNDS_2(nt, 4)
+#endif
 __global__ void reduce_kernel(R reduction) {
   reduction.template run<output_vec_size>();
 }
@@ -337,6 +341,12 @@ struct ReduceJitOp {
   }
 };
 
+#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
+#define C10_REDUCE_DEVICE C10_DEVICE C10_ALWAYS_INLINE
+#else
+#define C10_REDUCE_DEVICE C10_DEVICE
+#endif
+
 template <typename scalar_t, typename ops_t, typename index_t, typename out_scalar_t=scalar_t, int vt0=4, int input_vec_size=vt0>
 struct ReduceOp {
   using traits = function_traits<decltype(&ops_t::reduce)>;
@@ -399,7 +409,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE void run() const {
+  C10_REDUCE_DEVICE void run() const {
     extern __shared__ char shared_memory[];
     index_t output_idx = config.output_idx<output_vec_size>();
     index_t input_idx = config.input_idx();
@@ -477,7 +487,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE std::array<arg_t, output_vec_size> thread_reduce(const scalar_t* data) const {
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> thread_reduce(const scalar_t* data) const {
     if (config.vectorize_input) {
       CUDA_KERNEL_ASSERT(output_vec_size == 1);
       // reduce at the header of input_slice where memory is not aligned,
@@ -496,7 +506,7 @@ struct ReduceOp {
     }
   }
 
-  C10_DEVICE arg_t input_vectorized_thread_reduce_impl(const scalar_t* data) const {
+  C10_REDUCE_DEVICE arg_t input_vectorized_thread_reduce_impl(const scalar_t* data) const {
     index_t end = config.num_inputs;
 
     // Handle the head of input slice where data is not aligned
@@ -558,7 +568,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size, typename offset_calc_t>
-  C10_DEVICE std::array<arg_t, output_vec_size> thread_reduce_impl(const scalar_t* data_, offset_calc_t calc) const {
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> thread_reduce_impl(const scalar_t* data_, offset_calc_t calc) const {
     index_t idx = config.input_idx();
     const index_t end = config.num_inputs;
     const index_t stride = config.step_input;
@@ -631,7 +641,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE std::array<arg_t, output_vec_size> block_x_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> block_x_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
     using args_vec_t = std::array<arg_t, output_vec_size>;
     int dim_x = blockDim.x;
     args_vec_t* shared = (args_vec_t*)shared_memory;
@@ -670,7 +680,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE std::array<arg_t, output_vec_size> block_y_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> block_y_reduce(std::array<arg_t, output_vec_size> value, char* shared_memory) const {
     using args_vec_t = std::array<arg_t, output_vec_size>;
     args_vec_t* shared = (args_vec_t*)shared_memory;
     shared[config.shared_memory_offset(0)] = value;
@@ -688,7 +698,7 @@ struct ReduceOp {
     return value;
   }
 
-  C10_DEVICE bool mark_block_finished() const {
+  C10_REDUCE_DEVICE bool mark_block_finished() const {
     __shared__ bool is_last_block_done_shared;
 
     __syncthreads();
@@ -703,7 +713,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size, bool can_acc>
-  C10_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
     std::array<out_scalar_t*, output_vec_size> out,
     std::array<arg_t, output_vec_size> value,
     typename std::enable_if_t<can_acc>* = nullptr
@@ -717,7 +727,7 @@ struct ReduceOp {
   }
 
   template <bool can_acc>
-  C10_DEVICE out_scalar_t get_accumulated_output(
+  C10_REDUCE_DEVICE out_scalar_t get_accumulated_output(
     out_scalar_t* out, arg_t value,
     typename std::enable_if_t<can_acc>* = nullptr
   ) const {
@@ -729,7 +739,7 @@ struct ReduceOp {
   // it's the version of `accumulate_in_output`
   // when accumulation in the output is not possible.
   template <int output_vec_size, bool can_acc>
-  C10_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> accumulate_in_output(
     std::array<out_scalar_t*, output_vec_size>,
     std::array<arg_t, output_vec_size>,
     typename std::enable_if_t<!can_acc>* = nullptr
@@ -742,7 +752,7 @@ struct ReduceOp {
   // it's the version of `get_accumulated_output`
   // when accumulation in the output is not possible.
   template <bool can_acc>
-  C10_DEVICE out_scalar_t get_accumulated_output(
+  C10_REDUCE_DEVICE out_scalar_t get_accumulated_output(
     out_scalar_t* out, arg_t value,
     typename std::enable_if_t<!can_acc>* = nullptr
   ) const {
@@ -751,7 +761,7 @@ struct ReduceOp {
   }
 
   template<class T>
-  C10_DEVICE void set_results(const T x, const index_t base_offset) const {
+  C10_REDUCE_DEVICE void set_results(const T x, const index_t base_offset) const {
     CUDA_KERNEL_ASSERT(noutputs == 1);
     auto res = (out_scalar_t*)((char*)dst[0] + base_offset);
     *res = x;
@@ -759,7 +769,7 @@ struct ReduceOp {
 
   //Currently implemented for max of two outputs
   template<class T1, class T2>
-  C10_DEVICE void set_results(const thrust::pair<T1, T2> x, const index_t base_offset) const {
+  C10_REDUCE_DEVICE void set_results(const thrust::pair<T1, T2> x, const index_t base_offset) const {
     if (noutputs >= 1) {
       auto res0 = (T1*)((char*)dst[0] + base_offset);
       *res0 = x.first;
@@ -773,7 +783,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE void set_results_to_output(std::array<arg_t, output_vec_size> value, std::array<index_t, output_vec_size> base_offset) const {
+  C10_REDUCE_DEVICE void set_results_to_output(std::array<arg_t, output_vec_size> value, std::array<index_t, output_vec_size> base_offset) const {
     CUDA_KERNEL_ASSERT(final_output);
     #pragma unroll
     for (int i = 0; i < output_vec_size; i++) {
@@ -782,7 +792,7 @@ struct ReduceOp {
   }
 
   template <int output_vec_size>
-  C10_DEVICE std::array<arg_t, output_vec_size> global_reduce(std::array<arg_t, output_vec_size> value, std::array<arg_t, output_vec_size> *acc, char* shared_memory) const {
+  C10_REDUCE_DEVICE std::array<arg_t, output_vec_size> global_reduce(std::array<arg_t, output_vec_size> value, std::array<arg_t, output_vec_size> *acc, char* shared_memory) const {
     using arg_vec_t = std::array<arg_t, output_vec_size>;
     using out_ptr_vec_t = std::array<out_scalar_t*, output_vec_size>;
     using offset_vec_t = std::array<index_t, output_vec_size>;
@@ -923,6 +933,7 @@ struct ReduceOp {
     return value;
   }
 };
+#undef C10_REDUCE_DEVICE
 
 template<int max_threads, typename R>
 static void launch_reduce_kernel(const ReduceConfig& config, const R& reduction) {

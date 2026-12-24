@@ -848,7 +848,9 @@ if(MSVC)
   string(APPEND CMAKE_CUDA_FLAGS " -Xcompiler /FS")
 endif(MSVC)
 
-string(APPEND CMAKE_CUDA_FLAGS " -Xfatbin -compress-all")
+if(NOT TORCH_NVKCuda_ROOT)
+  string(APPEND CMAKE_CUDA_FLAGS " -Xfatbin -compress-all")
+endif()
 
 # Set linker max-page-size to 64KiB on AArch64 Linux
 # And stub group size to 32MiB to workaround R_AARCH64_CALL26

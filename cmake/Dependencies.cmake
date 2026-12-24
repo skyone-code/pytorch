@@ -980,7 +980,16 @@ endif()
 if(USE_SYSTEM_NVTX)
   find_path(nvtx3_dir NAMES nvtx3 PATHS ${CUDA_INCLUDE_DIRS})
 else()
+  if(TORCH_NVKCuda_ROOT AND nvtx3_dir AND NOT EXISTS "${nvtx3_dir}/nvtx3/nvtx3.hpp")
+    # NVK: a stale nvtx3_dir (e.g. an empty directory from a cached configure)
+    # must not silently disable NVTX3; drop it and re-find in third_party/NVTX.
+    unset(nvtx3_dir)
+    unset(nvtx3_dir CACHE)
+  endif()
   find_path(nvtx3_dir NAMES nvtx3 PATHS "${PROJECT_SOURCE_DIR}/third_party/NVTX/c/include" NO_DEFAULT_PATH)
+endif()
+if(TORCH_NVKCuda_ROOT AND (NOT nvtx3_dir OR NOT EXISTS "${nvtx3_dir}/nvtx3/nvtx3.hpp"))
+  message(FATAL_ERROR "Could not find NVIDIA NVTX3 nvtx3/nvtx3.hpp")
 endif()
 find_package_handle_standard_args(nvtx3 DEFAULT_MSG nvtx3_dir)
 if(nvtx3_FOUND)
@@ -1542,7 +1551,9 @@ else()
   endif()
 endif()
 
-string(APPEND CMAKE_CUDA_FLAGS " -Wno-deprecated-gpu-targets --expt-extended-lambda")
+if(NOT TORCH_NVKCuda_ROOT)
+  string(APPEND CMAKE_CUDA_FLAGS " -Wno-deprecated-gpu-targets --expt-extended-lambda")
+endif()
 
 # use cub in a safe manner, see:
 # https://github.com/pytorch/pytorch/pull/55292

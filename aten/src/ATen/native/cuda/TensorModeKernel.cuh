@@ -4,8 +4,15 @@
 #include <ATen/native/cuda/Loops.cuh>
 #include <ATen/native/cuda/SortingCommon.cuh>
 #include <ATen/native/cuda/block_reduce.cuh>
+#include <c10/macros/Macros.h>
 
 namespace at::native {
+
+#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
+#define C10_MODE_SORT_DEVICE C10_DEVICE C10_ALWAYS_INLINE
+#else
+#define C10_MODE_SORT_DEVICE C10_DEVICE inline
+#endif
 
 // Used for a segmented reduction
 struct ModeUnsignedBoolPair {
@@ -138,7 +145,7 @@ template <
     typename IndexType,
     int Power2SortSize,
     typename Comparator>
-__device__ inline void bitonicSortKeys(
+C10_MODE_SORT_DEVICE void bitonicSortKeys(
     K keys[Power2SortSize],
     bool valid[Power2SortSize],
     const Comparator& comp) {
@@ -183,6 +190,8 @@ __device__ inline void bitonicSortKeys(
 
   __syncthreads();
 }
+
+#undef C10_MODE_SORT_DEVICE
 
 // The mode kernel has the following characteristics: It uses internal shared
 // memory buffers of Power2Size, which must be greater than the number of

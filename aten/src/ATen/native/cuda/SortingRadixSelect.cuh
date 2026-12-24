@@ -7,6 +7,12 @@
 
 namespace at::native {
 
+#if defined(TORCH_NVK_CUDA_SINGLE_ARCH)
+#define C10_RADIX_SELECT_DEVICE C10_DEVICE C10_ALWAYS_INLINE
+#else
+#define C10_RADIX_SELECT_DEVICE C10_DEVICE
+#endif
+
 template <typename scalar_t>
 struct TopKTypeConfig {};
 
@@ -1859,7 +1865,7 @@ __device__ __forceinline__ void radixSelectRegs(
 
 // Returns the top-Kth element found in the data using radix selection
 template <typename scalar_t, typename bitwise_t, typename index_t>
-__device__ void radixSelect(
+C10_RADIX_SELECT_DEVICE void radixSelect(
     const scalar_t* data,
     index_t k,
     bool largest,
@@ -2130,4 +2136,6 @@ __device__ void radixSelect(
   // matching `desired` exactly
   *topK = TopKTypeConfig<scalar_t>::deconvert(desired);
 }
+
+#undef C10_RADIX_SELECT_DEVICE
 } // namespace at::native

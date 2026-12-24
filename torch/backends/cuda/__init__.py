@@ -716,3 +716,6 @@ def sdp_kernel(
 
 cufft_plan_cache = cuFFTPlanCacheManager()
 matmul = cuBLASModule()
+
+# NVK sm_75 SDPA fp16 head_dim=64 fast path (attention.cu) is compiled in.
+has_nvk_sm75_fmha = True

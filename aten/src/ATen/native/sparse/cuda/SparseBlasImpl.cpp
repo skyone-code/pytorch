@@ -578,8 +578,13 @@ class CuSparseSpMatCooFromCsrDescriptor
               (col_indices_.dim() >= 2) == batched,
           "Expected crow_indices, col_indices and values of a batched CSR "
           "tensor to be either all batched or all shared across batches");
+#if defined(__APPLE__)
+      TORCH_CHECK(false,
+          "cusparseCooSetStridedBatch is not available in the NVK CUDA runtime");
+#else
       TORCH_CUDASPARSE_CHECK(cusparseCooSetStridedBatch(
           raw_descriptor, batch_count, batched ? nnz : 0));
+#endif
     }
   }
 

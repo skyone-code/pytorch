@@ -24,6 +24,14 @@ def _get_default_mps_generator() -> torch._C.Generator:
 
 def device_count() -> int:
     r"""Returns the number of available MPS devices."""
+    # NVK: this build carries the CUDA (NVK) backend *and* MPS, while PyTorch's
+    # accelerator model assumes exactly one.  Mirror the C++ selection in
+    # aten/src/ATen/DeviceAccelerator.cpp (patched the same way): CUDA wins and
+    # MPS only counts when CUDA is unavailable.  Without this, anything that
+    # enumerates accelerators -- e.g. torch._inductor.utils.get_gpu_type, which
+    # asserts len(avail_gpus) <= 1 -- sees two and dies before doing any work.
+    if torch.cuda.is_available():
+        return 0
     return int(torch._C._has_mps and torch._C._mps_is_available())
 
 

@@ -61,29 +61,40 @@ if(NOT DEFINED USE_SYSTEM_LIBS OR NOT USE_SYSTEM_LIBS)
   endif()
 
   # Verify submodules contain expected files (catches corrupt/partial checkouts).
+  # NVK: the sm_75 build tree only populates the submodules the build actually
+  # uses (third_party filled per-SHA from archives, on demand); Vulkan- and
+  # ROCm-only submodules are intentionally left empty, so skip this strict
+  # every-submodule check for TORCH_NVKCuda_ROOT builds.
+  if(TORCH_NVKCuda_ROOT)
+    set(_skip_submodule_check TRUE)
+  else()
+    set(_skip_submodule_check FALSE)
+  endif()
   set(_expected_files CMakeLists.txt Makefile setup.py LICENSE LICENSE.md LICENSE.txt)
-  foreach(_dir IN LISTS _submodule_folders)
-    set(_found FALSE)
-    foreach(_file IN LISTS _expected_files)
-      if(EXISTS "${_dir}/${_file}")
-        set(_found TRUE)
-        break()
+  if(NOT _skip_submodule_check)
+    foreach(_dir IN LISTS _submodule_folders)
+      set(_found FALSE)
+      foreach(_file IN LISTS _expected_files)
+        if(EXISTS "${_dir}/${_file}")
+          set(_found TRUE)
+          break()
+        endif()
+      endforeach()
+      if(NOT _found)
+        message(FATAL_ERROR
+          "Submodule ${_dir} appears incomplete (none of "
+          "${_expected_files} found).\n"
+          "Please run: git submodule update --init --recursive"
+        )
       endif()
     endforeach()
-    if(NOT _found)
+    # Extra check for fbgemm's nested dependency
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/third_party/fbgemm/external/asmjit/CMakeLists.txt")
       message(FATAL_ERROR
-        "Submodule ${_dir} appears incomplete (none of "
-        "${_expected_files} found).\n"
+        "third_party/fbgemm/external/asmjit appears incomplete.\n"
         "Please run: git submodule update --init --recursive"
       )
     endif()
-  endforeach()
-  # Extra check for fbgemm's nested dependency
-  if(NOT EXISTS "${PROJECT_SOURCE_DIR}/third_party/fbgemm/external/asmjit/CMakeLists.txt")
-    message(FATAL_ERROR
-      "third_party/fbgemm/external/asmjit appears incomplete.\n"
-      "Please run: git submodule update --init --recursive"
-    )
   endif()
 endif()
 

@@ -77,9 +77,14 @@ void _csrmm2(
       // the column indices and values are shared with the CSR representation.
       coo_row_indices = c10::cuda::CUDACachingAllocator::get()->allocate(
         static_cast<size_t>(nnz) * sizeof(int));
+#if defined(__APPLE__)
+      TORCH_CHECK(false,
+          "cusparseXcsr2coo is not available in the NVK CUDA runtime");
+#else
       TORCH_CUDASPARSE_CHECK(cusparseXcsr2coo(
         handle, csrrowptra, static_cast<int>(nnz), static_cast<int>(ma),
         static_cast<int*>(coo_row_indices.get()), CUSPARSE_INDEX_BASE_ZERO));
+#endif
     }
 #else
     // hipSPARSE does not document a deterministic SpMM algorithm.

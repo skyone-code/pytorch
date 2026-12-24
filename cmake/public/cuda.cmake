@@ -9,69 +9,74 @@ endif()
 # release (3.11.3) yet. Hence we need our own Modules_CUDA_fix to enable sccache.
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR}/../Modules_CUDA_fix)
 
-# We don't want to statically link cudart, because we rely on it's dynamic linkage in
-# python (follow along torch/cuda/__init__.py and usage of cudaGetErrorName).
-# Technically, we can link cudart here statically, and link libtorch_python.so
-# to a dynamic libcudart.so, but that's just wasteful.
-# However, on Windows, if this one gets switched off, the error "cuda: unknown error"
-# will be raised when running the following code:
-# >>> import torch
-# >>> torch.cuda.is_available()
-# >>> torch.cuda.current_device()
-# More details can be found in the following links.
-# https://github.com/pytorch/pytorch/issues/20635
-# https://github.com/pytorch/pytorch/issues/17108
-if(NOT MSVC)
-  set(CUDA_USE_STATIC_CUDA_RUNTIME OFF CACHE INTERNAL "")
-endif()
-
-# Find CUDA.
-find_package(CUDA)
-if(NOT CUDA_FOUND)
-  # If user explicitly set USE_CUDA=1, error out instead of falling back
-  if(_USE_CUDA_EXPLICITLY_SET AND USE_CUDA)
-    message(FATAL_ERROR
-      "PyTorch: CUDA was explicitly requested (USE_CUDA=1) but cannot be found. "
-      "Please check your CUDA installation, ensure CUDA toolkit is installed, "
-      "and that CUDA_HOME or CMAKE_CUDA_COMPILER is set correctly. "
-      "If you want to build without CUDA, please set USE_CUDA=0.")
+if(TORCH_NVKCuda_ROOT)
+  include("${TORCH_NVKCuda_CMAKE_DIR}/nvk-cuda-toolkit.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/../Modules_CUDA_fix/upstream/FindCUDA/select_compute_arch.cmake")
+else()
+  # We don't want to statically link cudart, because we rely on it's dynamic linkage in
+  # python (follow along torch/cuda/__init__.py and usage of cudaGetErrorName).
+  # Technically, we can link cudart here statically, and link libtorch_python.so
+  # to a dynamic libcudart.so, but that's just wasteful.
+  # However, on Windows, if this one gets switched off, the error "cuda: unknown error"
+  # will be raised when running the following code:
+  # >>> import torch
+  # >>> torch.cuda.is_available()
+  # >>> torch.cuda.current_device()
+  # More details can be found in the following links.
+  # https://github.com/pytorch/pytorch/issues/20635
+  # https://github.com/pytorch/pytorch/issues/17108
+  if(NOT MSVC)
+    set(CUDA_USE_STATIC_CUDA_RUNTIME OFF CACHE INTERNAL "")
   endif()
 
-  message(WARNING
-    "PyTorch: CUDA cannot be found. Depending on whether you are building "
-    "PyTorch or a PyTorch dependent library, the next warning / error will "
-    "give you more info.")
-  set(CAFFE2_USE_CUDA OFF)
-  return()
-endif()
+  # Find CUDA.
+  find_package(CUDA)
+  if(NOT CUDA_FOUND)
+    # If user explicitly set USE_CUDA=1, error out instead of falling back
+    if(_USE_CUDA_EXPLICITLY_SET AND USE_CUDA)
+      message(FATAL_ERROR
+        "PyTorch: CUDA was explicitly requested (USE_CUDA=1) but cannot be found. "
+        "Please check your CUDA installation, ensure CUDA toolkit is installed, "
+        "and that CUDA_HOME or CMAKE_CUDA_COMPILER is set correctly. "
+        "If you want to build without CUDA, please set USE_CUDA=0.")
+    endif()
 
-# Enable CUDA language support
-set(CUDAToolkit_ROOT "${CUDA_TOOLKIT_ROOT_DIR}")
-# Pass clang as host compiler, which according to the docs
-# Must be done before CUDA language is enabled, see
-# https://cmake.org/cmake/help/v3.15/variable/CMAKE_CUDA_HOST_COMPILER.html
-if("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
-  set(CMAKE_CUDA_HOST_COMPILER "${CMAKE_CXX_COMPILER}")
-endif()
-enable_language(CUDA)
-if("X${CMAKE_CUDA_STANDARD}" STREQUAL "X" )
-  set(CMAKE_CUDA_STANDARD ${CMAKE_CXX_STANDARD})
-endif()
-set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+    message(WARNING
+      "PyTorch: CUDA cannot be found. Depending on whether you are building "
+      "PyTorch or a PyTorch dependent library, the next warning / error will "
+      "give you more info.")
+    set(CAFFE2_USE_CUDA OFF)
+    return()
+  endif()
 
-find_package(CUDAToolkit REQUIRED)
+  # Enable CUDA language support
+  set(CUDAToolkit_ROOT "${CUDA_TOOLKIT_ROOT_DIR}")
+  # Pass clang as host compiler, which according to the docs
+  # Must be done before CUDA language is enabled, see
+  # https://cmake.org/cmake/help/v3.15/variable/CMAKE_CUDA_HOST_COMPILER.html
+  if("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
+    set(CMAKE_CUDA_HOST_COMPILER "${CMAKE_CXX_COMPILER}")
+  endif()
+  enable_language(CUDA)
+  if("X${CMAKE_CUDA_STANDARD}" STREQUAL "X" )
+    set(CMAKE_CUDA_STANDARD ${CMAKE_CXX_STANDARD})
+  endif()
+  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-if(NOT CMAKE_CUDA_COMPILER_VERSION VERSION_EQUAL CUDAToolkit_VERSION)
-  message(FATAL_ERROR "Found two conflicting CUDA versions:\n"
-                      "V${CMAKE_CUDA_COMPILER_VERSION} in '${CUDA_INCLUDE_DIRS}' and\n"
-                      "V${CUDAToolkit_VERSION} in '${CUDAToolkit_INCLUDE_DIRS}'")
-endif()
+  find_package(CUDAToolkit REQUIRED)
 
-message(STATUS "PyTorch: CUDA detected: " ${CUDA_VERSION})
-message(STATUS "PyTorch: CUDA nvcc is: " ${CUDA_NVCC_EXECUTABLE})
-message(STATUS "PyTorch: CUDA toolkit directory: " ${CUDA_TOOLKIT_ROOT_DIR})
-if(CUDA_VERSION VERSION_LESS 12.6)
-  message(FATAL_ERROR "PyTorch requires CUDA 12.6 or above.")
+  if(NOT CMAKE_CUDA_COMPILER_VERSION VERSION_EQUAL CUDAToolkit_VERSION)
+    message(FATAL_ERROR "Found two conflicting CUDA versions:\n"
+                        "V${CMAKE_CUDA_COMPILER_VERSION} in '${CUDA_INCLUDE_DIRS}' and\n"
+                        "V${CUDAToolkit_VERSION} in '${CUDAToolkit_INCLUDE_DIRS}'")
+  endif()
+
+  message(STATUS "PyTorch: CUDA detected: " ${CUDA_VERSION})
+  message(STATUS "PyTorch: CUDA nvcc is: " ${CUDA_NVCC_EXECUTABLE})
+  message(STATUS "PyTorch: CUDA toolkit directory: " ${CUDA_TOOLKIT_ROOT_DIR})
+  if(CUDA_VERSION VERSION_LESS 12.6)
+    message(FATAL_ERROR "PyTorch requires CUDA 12.6 or above.")
+  endif()
 endif()
 
 if(CUDA_FOUND)
@@ -301,6 +306,15 @@ add_library(caffe2::nvrtc INTERFACE IMPORTED)
 set_property(
     TARGET caffe2::nvrtc PROPERTY INTERFACE_LINK_LIBRARIES
     CUDA::nvrtc caffe2::cuda)
+
+if(TORCH_NVKCuda_ROOT)
+  if(ONNX_NAMESPACE)
+    string(APPEND CMAKE_CUDA_FLAGS " -DONNX_NAMESPACE=${ONNX_NAMESPACE}")
+  else()
+    string(APPEND CMAKE_CUDA_FLAGS " -DONNX_NAMESPACE=onnx_c2")
+  endif()
+  return()
+endif()
 
 # Add onnx namespace definition to nvcc
 if(ONNX_NAMESPACE)

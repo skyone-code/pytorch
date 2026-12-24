@@ -1170,6 +1170,21 @@ bool can_use_cudnn_attention(const sdp_params& params, bool debug) {
           check_cudnn_query_seq_len_nested,
       });
 
+  // The mem-efficient forward only computes log-sum-exp when q/k/v require
+  // grad (should_compute_logsumexp in attention.cpp). With a trainable
+  // attn_mask alone (q/k/v detached) the backward would run without an LSE
+  // ("LSE is not correctly aligned"); route that corner to the math backend.
+  if (params.attn_mask.has_value() && params.attn_mask->requires_grad() &&
+      !(params.query.requires_grad() || params.key.requires_grad() ||
+        params.value.requires_grad())) {
+    if (debug) {
+      TORCH_WARN(
+          "Memory efficient attention requires grad on q/k/v when attn_mask "
+          "requires grad; selecting the math backend for this corner.");
+    }
+    return false;
+  }
+
   if (has_for_nested_inputs(params)) {
     for (auto& constraint : nested_constraints) {
       if (!constraint(params, debug)) {

@@ -634,6 +634,12 @@ void CUDAGraph::route_pool_to_innermost_capture() {
 void CUDAGraph::begin_capture_to_conditional_node(
     const at::Tensor& scalar_cuda_pred_tensor,
     cudaGraphConditionalNodeType conditional_type) {
+#if defined(__APPLE__)
+  // NVK CUDA runtime does not provide cudaGraphConditionalHandleCreate /
+  // cudaGraphAddNode_v2, so conditional graph nodes are unavailable here.
+  TORCH_CHECK_NOT_IMPLEMENTED(
+      false, "CUDA graph conditional nodes are not supported by the NVK CUDA runtime");
+#else
   TORCH_CHECK(
       !has_graph_exec_,
       "This CUDAGraph instance already owns a captured graph.");
@@ -757,6 +763,7 @@ getCurrentCUDAStream(), &cond_node, nullptr, 1, cudaStreamSetCaptureDependencies
     _currently_capturing_graphs.emplace(
         conditional_graph_capture_ids_.top(), this);
   }
+#endif // __APPLE__
 }
 #endif // !defined(USE_ROCM) && (defined(CUDA_VERSION) && CUDA_VERSION >= 12040)
 

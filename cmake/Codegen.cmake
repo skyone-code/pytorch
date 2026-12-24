@@ -141,15 +141,25 @@ if(INTERN_BUILD_ATEN_OPS)
       set_source_files_properties(${file} PROPERTIES COMPILE_FLAGS "${_file_compile_flags}")
     endfunction()
 
-    _BUILD_FOR_ADDITIONAL_ARCHS(
-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/RowwiseScaledMM.cu"
-      "89;90a;100a;103f;110a;120a;121a")
-    _BUILD_FOR_ADDITIONAL_ARCHS(
-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/ScaledGroupMM.cu"
-      "90a")
-    _BUILD_FOR_ADDITIONAL_ARCHS(
-      "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/GroupMM.cu"
-      "90a;100a;103f;110a")
+    if(TORCH_NVK_CUDA_SINGLE_ARCH)
+      # These CUTLASS kernels require SM89/SM90 and their public dispatch paths
+      # reject devices outside those capabilities. A single-arch (sm_75) build
+      # keeps each translation unit's existing unsupported-device implementation.
+      # Reduce.cuh uses this only for CUDA TUs to relax its minimum blocks per
+      # SM hint for NVPTX register use. Leave host CXX command lines unchanged.
+      add_compile_options(
+        "$<$<COMPILE_LANGUAGE:CUDA>:-DTORCH_NVK_CUDA_SINGLE_ARCH>")
+    else()
+      _BUILD_FOR_ADDITIONAL_ARCHS(
+        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/RowwiseScaledMM.cu"
+        "89;90a;100a;103f;110a;120a;121a")
+      _BUILD_FOR_ADDITIONAL_ARCHS(
+        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/ScaledGroupMM.cu"
+        "90a")
+      _BUILD_FOR_ADDITIONAL_ARCHS(
+        "${CMAKE_CURRENT_LIST_DIR}/../aten/src/ATen/native/cuda/GroupMM.cu"
+        "90a;100a;103f;110a")
+    endif()
 
   endif()
 

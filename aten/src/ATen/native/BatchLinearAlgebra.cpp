@@ -1622,18 +1622,28 @@ void _linalg_check_errors(
 
   // If it's all zeros, we return early.
   // We optimise for the most likely case.
-  if (!infos.any().item<bool>()) [[likely]] {
+  //
+  // NVK: read the device-side info buffer back before testing it.  A device
+  // reduction over an int32 (or bool) buffer is unusable on this backend --
+  // the generated reduce kernel never signals completion (<numel> == 1 goes
+  // through direct_copy and hangs the same way), and a hung submission
+  // quarantines the whole CUDA context, which used to take every linalg call
+  // down with it.  `infos` holds one int per batch element, so this costs a
+  // few bytes of transfer and is exactly what the non-matrix branch below
+  // already does.
+  const Tensor infos_host = infos.is_cuda() ? infos.to(at::kCPU) : infos;
+  if (!infos_host.any().item<bool>()) [[likely]] {
     return;
   }
 
   int32_t info = 0;
   std::string batch_str;
   if (is_matrix) {
-    info = infos.item<int>();
+    info = infos_host.item<int>();
     // batch_str needn't be set for matrices
   } else {
     // Find the first non-zero info
-    auto infos_cpu = infos.to(at::kCPU);
+    auto infos_cpu = infos_host;
     auto ptr = infos_cpu.const_data_ptr<int32_t>();
     auto n = infos.numel();
     auto info_ptr = std::find_if(ptr, ptr + n, [](int32_t x) { return x != 0; });
