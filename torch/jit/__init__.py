@@ -42,9 +42,12 @@ from torch.jit._script import (
     ScriptFunction,
     ScriptModule,
     ScriptWarning,
+    script,
 )
 from torch.jit._serialization import (
     jit_module_from_flatbuffer,
+    load,
+    save,
     save_jit_module_to_flatbuffer,
 )
 from torch.jit._trace import (
@@ -58,6 +61,7 @@ from torch.jit._trace import (
     TracedModule,
     TracerWarning,
     TracingCheckError,
+    trace,
 )
 from torch.utils import set_module
 
@@ -75,9 +79,13 @@ __all__ = [
     "export_opnames",
     "ignore",
     "isinstance",
+    "load",
     "onednn_fusion_enabled",
+    "save",
+    "script",
     "script_if_tracing",
     "strict_fusion",
+    "trace",
     "unused",
 ]
 
