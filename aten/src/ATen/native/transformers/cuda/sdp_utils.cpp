@@ -269,11 +269,13 @@ bool check_head_dim_size_flash(sdp_params const& params, bool debug) {
       TORCH_GUARD_OR_FALSE(query_size_last.sym_eq(value_size_last)) &&
       TORCH_GUARD_OR_FALSE(query_size_last.sym_le(max_size));
 #else
+  const int max_head_dim =
+      at::cuda::getCurrentDeviceProperties()->major < 8 ? 128 : 256;
   supported_head_dim = at::globalContext().userEnabledFA4SDP()
       ? check_head_dim_size_fa4(params)
       : TORCH_GUARD_OR_FALSE(query_size_last.sym_eq(key_size_last)) &&
           TORCH_GUARD_OR_FALSE(query_size_last.sym_eq(value_size_last)) &&
-          TORCH_GUARD_OR_FALSE(query_size_last.sym_le(256));
+          TORCH_GUARD_OR_FALSE(query_size_last.sym_le(max_head_dim));
 #endif
   if (!supported_head_dim) {
     if (debug) {
@@ -492,7 +494,7 @@ bool check_sm_version(cudaDeviceProp * dprops) {
 
 bool check_flash_attention_hardware_support(sdp_params const& params, bool debug) {
   // Check that the gpu is capable of running flash attention
-  using sm80 = SMVersion<8, 0>;
+  using sm75 = SMVersion<7, 5>;
   using sm121 = SMVersion<12, 1>;
 #if USE_ROCM
 #if USE_ROCM_ATTENTION
@@ -532,10 +534,10 @@ bool check_flash_attention_hardware_support(sdp_params const& params, bool debug
     return false;
   }
   auto dprops = at::cuda::getCurrentDeviceProperties();
-  if (!check_sm_version<sm80, sm121>(dprops)) {
+  if (!check_sm_version<sm75, sm121>(dprops)) {
     if (debug) {
       TORCH_WARN(
-          "Flash attention only supports gpu architectures in the range [sm80, sm121]. Attempting to run on a sm ",
+          "Flash attention only supports gpu architectures in the range [sm75, sm121]. Attempting to run on a sm ",
           dprops->major,
           ".",
           dprops->minor,

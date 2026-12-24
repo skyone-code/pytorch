@@ -292,14 +292,24 @@ void set_params_dgrad(Flash_bwd_params &params,
 }
 
 void run_mha_fwd(Flash_fwd_params &params, cudaStream_t stream, bool force_split_kernel=false) {
+#ifdef FLASHATTENTION_SM75_ONLY
+    TORCH_CHECK(params.d <= 128, "FlashAttention on sm75 supports head dimension up to 128.");
+    params.num_splits = 1;
+#endif
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
+#ifdef FLASHATTENTION_SM75_ONLY
+                // sm75 uses the block-parallel kernel (num_splits forced to 1);
+                // split-kv objects are not built for this target.
+                run_mha_fwd_<elem_type, kHeadDim, Is_causal>(params, stream);
+#else
                 if (params.num_splits <= 1 && !force_split_kernel) {  // If we don't set it num_splits == 0
                     run_mha_fwd_<elem_type, kHeadDim, Is_causal>(params, stream);
                 } else {
                     run_mha_fwd_splitkv_dispatch<elem_type, kHeadDim, Is_causal>(params, stream);
                 }
+#endif
             });
         });
     });
@@ -352,7 +362,11 @@ std::tuple<at::Tensor, at::Tensor> set_params_splitkv(Flash_fwd_params &params, 
     const int num_splits, cudaDeviceProp *dprops, struct c10::TensorOptions opts) {
 
     // This needs to match with run_mha_fwd_splitkv_dispatch
+#ifdef FLASHATTENTION_SM75_ONLY
+    const int block_n = head_size <= 64 ? 128 : 64;
+#else
     const int block_n = head_size <= 64 ? 256 : (head_size <= 128 ? 128 : 64);
+#endif
     const int num_n_blocks = (max_seqlen_k + block_n - 1) / block_n;
     // Technically kBlockM = 64 only for the splitKV kernels, not the standard kernel.
     // In any case we don't expect seqlen_q to be larger than 64 for inference.
@@ -363,8 +377,13 @@ std::tuple<at::Tensor, at::Tensor> set_params_splitkv(Flash_fwd_params &params, 
 
     if (p_dropout == 0.0f) {  // SplitKV is not implemented for dropout
         if (num_splits < 1) {
+#ifdef FLASHATTENTION_SM75_ONLY
+            // sm75 uses the single-split aligned FlashAttention kernel.
+            params.num_splits = 1;
+#else
             // We multiply number of SMs by 2 to hard-code the fact that we're using 128 threads per block.
             params.num_splits = num_splits_heuristic(batch_size * num_heads * num_m_blocks, dprops->multiProcessorCount * 2, num_n_blocks, 128);
+#endif
         }
         if (params.num_splits > 1) {
             softmax_lse_accum = at::empty({params.num_splits, batch_size, num_heads, max_seqlen_q}, opts.dtype(at::kFloat));
@@ -414,8 +433,9 @@ mha_fwd(const at::Tensor &q,         // batch_size x seqlen_q x num_heads x head
         std::optional<at::Generator> gen_) {
 
     auto dprops = at::cuda::getCurrentDeviceProperties();
+    bool is_sm75_or_newer = dprops->major > 7 || (dprops->major == 7 && dprops->minor >= 5);
+    TORCH_CHECK(is_sm75_or_newer, "FlashAttention requires sm75 or newer.");
     bool is_sm80_or_newer = (dprops->major * 10) >= 80;
-    TORCH_CHECK(is_sm80_or_newer, "FlashAttention only supports Ampere GPUs or newer.");
 
     auto q_dtype = q.dtype();
     TORCH_CHECK(q_dtype == at::kHalf || q_dtype == at::kBFloat16,
@@ -619,8 +639,9 @@ mha_varlen_fwd(const at::Tensor &q,  // total_q x num_heads x head_size, total_q
                int num_splits) {
 
     auto dprops = at::cuda::getCurrentDeviceProperties();
+    bool is_sm75_or_newer = dprops->major > 7 || (dprops->major == 7 && dprops->minor >= 5);
+    TORCH_CHECK(is_sm75_or_newer, "FlashAttention requires sm75 or newer.");
     bool is_sm80_or_newer = (dprops->major * 10) >= 80;
-    TORCH_CHECK(is_sm80_or_newer, "FlashAttention only supports Ampere GPUs or newer.");
 
     auto q_dtype = q.dtype();
     TORCH_CHECK(q_dtype == at::kHalf || q_dtype == at::kBFloat16,
@@ -848,6 +869,7 @@ mha_varlen_fwd(const at::Tensor &q,  // total_q x num_heads x head_size, total_q
 }
 
 void run_mha_bwd(Flash_bwd_params &params, cudaStream_t stream) {
+#ifndef FLASHATTENTION_DISABLE_BACKWARD
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {
@@ -855,6 +877,7 @@ void run_mha_bwd(Flash_bwd_params &params, cudaStream_t stream) {
             });
         });
     });
+#endif
 }
 
 std::tuple<at::Tensor, at::Tensor, at::Tensor, at::Tensor>
@@ -883,8 +906,9 @@ mha_bwd(const at::Tensor &dout,  // batch_size x seqlen_q x num_heads, x head_si
     #endif
     if (is_causal) { window_size_right = 0; }
     auto dprops = at::cuda::getCurrentDeviceProperties();
+    bool is_sm75_or_newer = dprops->major > 7 || (dprops->major == 7 && dprops->minor >= 5);
+    TORCH_CHECK(is_sm75_or_newer, "FlashAttention requires sm75 or newer.");
     bool is_sm80_or_newer = (dprops->major * 10) >= 80;
-    TORCH_CHECK(is_sm80_or_newer, "FlashAttention only supports Ampere GPUs or newer.");
 
     bool is_dropout = p_dropout > 0.0;
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -1113,8 +1137,9 @@ mha_varlen_bwd(const at::Tensor &dout,  // total_q x num_heads, x head_size
 
     if (is_causal) { window_size_right = 0; }
     auto dprops = at::cuda::getCurrentDeviceProperties();
+    bool is_sm75_or_newer = dprops->major > 7 || (dprops->major == 7 && dprops->minor >= 5);
+    TORCH_CHECK(is_sm75_or_newer, "FlashAttention requires sm75 or newer.");
     bool is_sm80_or_newer = (dprops->major * 10) >= 80;
-    TORCH_CHECK(is_sm80_or_newer, "FlashAttention only supports Ampere GPUs or newer.");
 
     bool is_dropout = p_dropout > 0.0;
     auto stream = at::cuda::getCurrentCUDAStream().stream();
@@ -1335,8 +1360,9 @@ mha_fwd_kvcache(at::Tensor &q,                 // batch_size x seqlen_q x num_he
                 ) {
 
     auto dprops = at::cuda::getCurrentDeviceProperties();
+    bool is_sm75_or_newer = dprops->major > 7 || (dprops->major == 7 && dprops->minor >= 5);
+    TORCH_CHECK(is_sm75_or_newer, "FlashAttention requires sm75 or newer.");
     bool is_sm80_or_newer = (dprops->major * 10) >= 80;
-    TORCH_CHECK(is_sm80_or_newer, "FlashAttention only supports Ampere GPUs or newer.");
 
     auto q_dtype = q.dtype();
     TORCH_CHECK(q_dtype == at::kHalf || q_dtype == at::kBFloat16,

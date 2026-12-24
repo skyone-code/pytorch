@@ -66,6 +66,14 @@
   #define LOCAL_SWITCH BOOL_SWITCH
 #endif
 
+#ifdef FLASHATTENTION_SM75_ONLY
+// Turing (sm75) has no bf16 MMA; bf16 is rejected by the API before dispatch.
+#define FP16_SWITCH(COND, ...)               \
+  [&] {                                      \
+    using elem_type = cutlass::half_t;       \
+    return __VA_ARGS__();                    \
+  }()
+#else
 #define FP16_SWITCH(COND, ...)               \
   [&] {                                      \
     if (COND) {                              \
@@ -76,6 +84,7 @@
       return __VA_ARGS__();                  \
     }                                        \
   }()
+#endif
 
 #define HEADDIM_SWITCH(HEADDIM, ...)   \
   [&] {                                    \

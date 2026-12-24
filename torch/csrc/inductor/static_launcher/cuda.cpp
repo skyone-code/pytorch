@@ -100,8 +100,16 @@ CUdeviceptr getPointer(PyObject* obj) {
   AT_CUDA_DRIVER_CHECK(hipPointerGetAttribute(
       &dev_ptr, HIP_POINTER_ATTRIBUTE_DEVICE_POINTER, data_ptr));
 #else
-  AT_CUDA_DRIVER_CHECK(nvrtc().cuPointerGetAttribute(
-      &dev_ptr, CU_POINTER_ATTRIBUTE_DEVICE_POINTER, data_ptr));
+  CUresult status = nvrtc().cuPointerGetAttribute(
+      &dev_ptr, CU_POINTER_ATTRIBUTE_DEVICE_POINTER, data_ptr);
+  if (status == CUDA_ERROR_NOT_SUPPORTED) {
+    // A driver that implements only a subset of the driver API (e.g. NVK)
+    // may not support this query. data_ptr() is already the device address
+    // accepted by cuLaunchKernel in that case (same fallback as Triton's
+    // launcher).
+    return data_ptr;
+  }
+  AT_CUDA_DRIVER_CHECK(status);
 #endif
 
   return dev_ptr;

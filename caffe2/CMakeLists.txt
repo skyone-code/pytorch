@@ -1101,21 +1101,17 @@ elseif(USE_CUDA)
     target_compile_definitions(torch_cuda PRIVATE USE_UCC)
   endif()
   if(USE_FLASH_ATTENTION)
-    target_compile_definitions(torch_cuda PRIVATE
-        USE_FLASH_ATTENTION
-        FLASHATTENTION_DISABLE_ALIBI    # Disable alibi attention as it's not currently used
-        FLASHATTENTION_DISABLE_SOFTCAP
-        FLASH_NAMESPACE=pytorch_flash
-        UNFUSE_FMA                      # Addressing issue #121558
-      )
+    set_source_files_properties(
+        ${PROJECT_SOURCE_DIR}/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp
+        ${PROJECT_SOURCE_DIR}/aten/src/ATen/native/transformers/cuda/attention.cu
+        ${PROJECT_SOURCE_DIR}/aten/src/ATen/native/transformers/cuda/attention_backward.cu
+        ${PROJECT_SOURCE_DIR}/aten/src/ATen/native/transformers/cuda/flash_attn/flash_api.cpp
+        PROPERTIES
+          COMPILE_DEFINITIONS
+            "USE_FLASH_ATTENTION;FLASHATTENTION_SM75_ONLY;FLASHATTENTION_DISABLE_BACKWARD;FLASHATTENTION_DISABLE_ALIBI;FLASHATTENTION_DISABLE_SOFTCAP;FLASH_NAMESPACE=pytorch_flash;UNFUSE_FMA"
+          INCLUDE_DIRECTORIES
+            "${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc;${PROJECT_SOURCE_DIR}/third_party/flash-attention/include;${PROJECT_SOURCE_DIR}/third_party/cutlass/include;${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc/flash_attn/src")
     target_sources(torch_cuda PRIVATE $<TARGET_OBJECTS:flash_attention>)
-    target_include_directories(torch_cuda SYSTEM PUBLIC
-      $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc>
-      $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party/flash-attention/include>
-      $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party/cutlass/include>
-      $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc/flash_attn/src>
-      $<INSTALL_INTERFACE:include>
-    )
   endif()
   if(USE_MEM_EFF_ATTENTION)
     target_compile_definitions(torch_cuda PRIVATE USE_MEM_EFF_ATTENTION)
