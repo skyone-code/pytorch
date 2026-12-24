@@ -337,7 +337,7 @@ macro(torch_cuda_get_nvcc_gencode_flag store_var)
   if((NOT DEFINED TORCH_CUDA_ARCH_LIST) AND (DEFINED ENV{TORCH_CUDA_ARCH_LIST}))
     set(TORCH_CUDA_ARCH_LIST $ENV{TORCH_CUDA_ARCH_LIST})
   endif()
-  if(DEFINED CUDA_ARCH_NAME)
+  if(DEFINED CUDA_ARCH_NAME AND NOT TORCH_NVK_CUDA_SINGLE_ARCH)
     message(WARNING
         "CUDA_ARCH_NAME is no longer used. Use TORCH_CUDA_ARCH_LIST instead. "
         "Right now, CUDA_ARCH_NAME is ${CUDA_ARCH_NAME} and "

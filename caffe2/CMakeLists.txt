@@ -2105,7 +2105,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       FILE(RELATIVE_PATH tmp_path "${PROJECT_SOURCE_DIR}" "${tmp}")
       SET(tmp_path "../${tmp_path}")
       set_source_files_properties(
-        ${tmp_path} PROPERTIES COMPILE_OPTIONS "-Xcompiler=-Wno-error=unused-function")
+        ${tmp_path} PROPERTIES COMPILE_FLAGS "-Xcompiler -Wno-error=unused-function")
     endif()
   endforeach()
 endif()

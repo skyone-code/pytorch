@@ -4,6 +4,10 @@
 
 #include <c10/util/irange.h>
 
+#ifndef HOST_NAME_MAX
+#define HOST_NAME_MAX 255
+#endif
+
 #if defined(USE_ROCM)
 #include <amd_smi/amdsmi.h>
 #include <string>

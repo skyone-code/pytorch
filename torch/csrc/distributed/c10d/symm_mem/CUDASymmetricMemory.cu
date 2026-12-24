@@ -20,6 +20,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifndef HOST_NAME_MAX
+#define HOST_NAME_MAX 255
+#endif
+
 #if !defined(USE_ROCM) && defined(PYTORCH_C10_DRIVER_API_SUPPORTED)
 #include <c10/cuda/driver_api.h>
 #elif defined(USE_ROCM)
@@ -280,7 +284,7 @@ void CUDASymmetricMemory::barrier(int channel, size_t timeout_ms) {
   } else {
     barrier_kernel<<<
         1,
-        max(at::cuda::warp_size(), world_size_),
+        std::max(at::cuda::warp_size(), world_size_),
         0,
         at::cuda::getCurrentCUDAStream()>>>(
         reinterpret_cast<uint32_t**>(pai_->pointer_tables_.signal_pads.get()),
