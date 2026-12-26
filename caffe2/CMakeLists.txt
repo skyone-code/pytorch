@@ -1108,7 +1108,7 @@ elseif(USE_CUDA)
         ${PROJECT_SOURCE_DIR}/aten/src/ATen/native/transformers/cuda/flash_attn/flash_api.cpp
         PROPERTIES
           COMPILE_DEFINITIONS
-            "USE_FLASH_ATTENTION;FLASHATTENTION_SM75_ONLY;FLASHATTENTION_DISABLE_BACKWARD;FLASHATTENTION_DISABLE_ALIBI;FLASHATTENTION_DISABLE_SOFTCAP;FLASH_NAMESPACE=pytorch_flash;UNFUSE_FMA"
+            "USE_FLASH_ATTENTION;FLASHATTENTION_SM75_ONLY;FLASHATTENTION_DISABLE_ALIBI;FLASHATTENTION_DISABLE_SOFTCAP;FLASH_NAMESPACE=pytorch_flash;UNFUSE_FMA"
           INCLUDE_DIRECTORIES
             "${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc;${PROJECT_SOURCE_DIR}/third_party/flash-attention/include;${PROJECT_SOURCE_DIR}/third_party/cutlass/include;${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc/flash_attn/src")
     target_sources(torch_cuda PRIVATE $<TARGET_OBJECTS:flash_attention>)

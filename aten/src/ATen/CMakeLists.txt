@@ -216,10 +216,9 @@ file(GLOB native_quantized_cudnn_hip_cpp CONFIGURE_DEPENDS "native/quantized/cud
 file(GLOB native_utils_cpp CONFIGURE_DEPENDS "native/utils/*.cpp")
 file(GLOB flash_attention_cuda_kernels_cu CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/third_party/flash-attention/csrc/flash_attn/src/*.cu)
 if(TORCH_NVK_CUDA_SINGLE_ARCH)
-  # Turing has no bf16 MMA and only 64 KB shared memory per SM. Its
-  # FlashAttention path is fp16 forward with head dimension <= 128.
+  # Turing has no bf16 MMA and supports 64 KiB opt-in dynamic shared memory per block. Its
+  # FlashAttention path is fp16 forward/backward with head dimension <= 128.
   list(FILTER flash_attention_cuda_kernels_cu EXCLUDE REGEX "_bf16.*\\.cu$")
-  list(FILTER flash_attention_cuda_kernels_cu EXCLUDE REGEX "^.*flash_bwd_.*\\.cu$")
   list(FILTER flash_attention_cuda_kernels_cu EXCLUDE REGEX "hdim(192|256)_.*\\.cu$")
   list(FILTER flash_attention_cuda_kernels_cu EXCLUDE REGEX "flash_fwd_split.*\\.cu$")
 endif()

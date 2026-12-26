@@ -870,6 +870,9 @@ mha_varlen_fwd(const at::Tensor &q,  // total_q x num_heads x head_size, total_q
 
 void run_mha_bwd(Flash_bwd_params &params, cudaStream_t stream) {
 #ifndef FLASHATTENTION_DISABLE_BACKWARD
+#ifdef FLASHATTENTION_SM75_ONLY
+    TORCH_CHECK(params.d <= 128, "FlashAttention backward on sm75 supports head dimension up to 128.");
+#endif
     FP16_SWITCH(!params.is_bf16, [&] {
         HEADDIM_SWITCH(params.d, [&] {
             BOOL_SWITCH(params.is_causal, Is_causal, [&] {

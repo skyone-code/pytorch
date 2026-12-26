@@ -988,7 +988,14 @@ bool check_cudnn_layout(sdp_params const& params, bool debug) {
 }
 
 bool check_cudnn_hardware_support(sdp_params const& params, bool debug) {
+#if defined(FLASHATTENTION_SM75_ONLY)
+  // NVK CUDA ships sm75 cuDNN SDPA forward/backward kernels.
+  using sm75 = SMVersion<7, 5>;
+  using min_sm = sm75;
+#else
   using sm80 = SMVersion<8, 0>;
+  using min_sm = sm80;
+#endif
   using sm121 = SMVersion<12, 1>;
   if (!at::cuda::is_available()) {
     if (debug) {
@@ -997,10 +1004,16 @@ bool check_cudnn_hardware_support(sdp_params const& params, bool debug) {
     return false;
   }
   auto dprops = at::cuda::getCurrentDeviceProperties();
-  if (!check_sm_version<sm80, sm121>(dprops)) {
+  if (!check_sm_version<min_sm, sm121>(dprops)) {
     if (debug) {
       TORCH_WARN(
-          "cuDNN MHA only supports gpu architectures in the range [sm80, sm121]. Attempting to run on a sm ",
+          "cuDNN MHA only supports gpu architectures in the range [sm",
+#if defined(FLASHATTENTION_SM75_ONLY)
+          "75",
+#else
+          "80",
+#endif
+          ", sm121]. Attempting to run on a sm ",
           dprops->major,
           ".",
           dprops->minor,
