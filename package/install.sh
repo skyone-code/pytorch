@@ -25,28 +25,33 @@ shasum -a 256 -c SHA256SUMS --quiet || die "integrity check failed; do not insta
 step "target sanity"
 [ "$(uname)" = Darwin ] && [ "$(uname -m)" = x86_64 ] || die "Intel x86_64 macOS required"
 
-step "signature check"
-signed=0
-while IFS= read -r f; do
-  case "$(/usr/bin/file -b "$f" 2>/dev/null)" in
-    *Mach-O*) ;;
-    *) continue ;;
-  esac
-  if [ -L "$f" ]; then continue; fi
-  /usr/bin/codesign --verify --strict "$f" >/dev/null 2>&1 || die "unsigned or invalid Mach-O signature: ${f#"$here/"}"
-  signed=$((signed + 1))
-done < <(/usr/bin/find "$here/pytorch" -type f | /usr/bin/sort)
-[ "$signed" -gt 0 ] || die "no Mach-O files found to verify"
-echo "ok  $signed Mach-O files carry valid signatures"
-
 step "CUDA userland check"
 [ -f /Library/SkyOneCode/cuda-sm75/lib/libcuda_nvk.dylib ] \
   || die "CUDA userland missing at /Library/SkyOneCode/cuda-sm75; install Hackintosh-cuda-userland-v*-sm75 first (this package no longer bundles CUDA libraries)"
 
-# Run a command as the invoking (non-root) user, with its own HOME.
-run_as_user() {
+current_console_user() {
+  local u=""
   if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
-    sudo -H -u "$SUDO_USER" "$@"
+    printf '%s' "$SUDO_USER"; return 0
+  fi
+  u=$(/usr/bin/stat -f '%Su' /dev/console 2>/dev/null || true)
+  if [ -n "$u" ] && [ "$u" != root ]; then
+    printf '%s' "$u"; return 0
+  fi
+  u=$(/usr/sbin/scutil 2>/dev/null <<'SC' | awk '/Name :/ {print $3; exit}'
+show State:/Users/ConsoleUser
+SC
+)
+  [ -n "$u" ] && printf '%s' "$u"
+}
+
+# Run a command as the desktop user, with its own HOME.  SkyCC runs this
+# installer directly as root via osascript, where SUDO_USER is unset.
+run_as_user() {
+  local u
+  u=$(current_console_user || true)
+  if [ -n "$u" ] && [ "$u" != root ]; then
+    /usr/bin/sudo -H -u "$u" "$@"
   else
     "$@"
   fi
@@ -98,6 +103,74 @@ if [ -z "$PY3" ]; then
 fi
 printf 'ok  python3.13: %s\n' "$PY3"
 
+step "Python CA certificates"
+ca_bundle=$("$PY3" - <<'PY'
+import ssl
+print(ssl.get_default_verify_paths().openssl_cafile or "")
+PY
+)
+if [ -n "$ca_bundle" ] && [ ! -e "$ca_bundle" ]; then
+  if [ -f /etc/ssl/cert.pem ]; then
+    mkdir -p "$(dirname "$ca_bundle")"
+    ln -sfn /etc/ssl/cert.pem "$ca_bundle"
+    echo "ok  linked system CA bundle: $ca_bundle -> /etc/ssl/cert.pem"
+  else
+    die "no CA bundle available for $PY3 (missing /etc/ssl/cert.pem)"
+  fi
+fi
+
+step "signature check"
+"$PY3" - "$here" <<'PY' || die "Mach-O signature verification failed"
+import concurrent.futures
+import os
+import subprocess
+import sys
+
+root = sys.argv[1]
+top = os.path.join(root, "pytorch")
+MAGICS = {
+    b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe',
+    b'\xfe\xed\xfa\xcf', b'\xcf\xfa\xed\xfe',
+    b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
+    b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca',
+}
+paths = []
+for dirpath, _dirs, files in os.walk(top):
+    for name in files:
+        path = os.path.join(dirpath, name)
+        if os.path.islink(path) or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, 'rb') as fh:
+                if fh.read(4) in MAGICS:
+                    paths.append(path)
+        except OSError:
+            continue
+if not paths:
+    sys.exit("no Mach-O files found to verify")
+paths.sort(key=lambda p: os.path.getsize(p), reverse=True)
+
+def verify(path):
+    result = subprocess.run(
+        ['/usr/bin/codesign', '--verify', '--strict', path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    return path, result.returncode, result.stderr
+
+workers = min(4, os.cpu_count() or 4)
+failures = []
+with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+    for path, code, err in pool.map(verify, paths):
+        if code != 0:
+            failures.append((path, err))
+if failures:
+    for path, err in failures:
+        print(f"unsigned or invalid Mach-O signature: {os.path.relpath(path, root)}", file=sys.stderr)
+        if err.strip():
+            print(err.strip(), file=sys.stderr)
+    sys.exit(1)
+print(f"ok  {len(paths)} Mach-O files carry valid signatures")
+PY
+
 step "install to $dest"
 mkdir -p /Library/SkyOneCode
 rm -rf "$dest"
@@ -105,13 +178,13 @@ ditto "$here" "$dest"
 rm -f "$dest/install.sh" "$dest/SHA256SUMS" "$dest/stage-pytorch.sh"
 chown -R root:wheel "$dest"
 
-step "fill NVRTC vendor cache (official NVIDIA 12.9.86, ~106MB download, once per user)"
-run_as_user "$PY3" "$dest/tools/cache-nvrtc.py" \
-  || die "vendor cache download failed; check network, then run: python3 $dest/tools/cache-nvrtc.py"
+step "fill NVRTC vendor cache (official NVIDIA 12.9.86, ~106MB download, once per install)"
+"$PY3" "$dest/tools/cache-nvrtc.py" \
+  || die "vendor cache download failed; check network, then run: sudo python3 $dest/tools/cache-nvrtc.py"
 
 # Optional: nvJitLink cache — only needed for PTX-JIT of module images,
 # not for the torch jiterator path. Best effort.
-if run_as_user /bin/bash "$dest/tools/cache-nvjitlink.sh" >/dev/null 2>&1; then
+if /bin/bash "$dest/tools/cache-nvjitlink.sh" >/dev/null 2>&1; then
   echo "OK: nvJitLink vendor cache filled"
 else
   echo "NOTE: nvJitLink cache not filled (optional; only PTX-JIT needs it)."
@@ -132,7 +205,7 @@ CUDA libraries, sm_75 cubins and the ptxjit/nvrtc_compile workers are provided b
 /Library/SkyOneCode/cuda-sm75 (Hackintosh-cuda-userland package).
 Python 3.13 is required (torch is cp313); if it was missing, this installer
 fetched and silently installed the official python.org 3.13.16 macOS pkg. The NVRTC vendor cache
-under ~/Library/Caches/GeekAudio/NVK-CUDA/ was filled once during install; it
-is per-user and shared across Hackintosh CUDA components.
+under /Library/SkyOneCode/NVK-CUDA/nvrtc-12.9.86/ was filled once during install
+and is shared across Hackintosh CUDA components.
 To remove: sudo bash /Library/SkyOneCode/pytorch-sm75/uninstall.sh
 USAGE

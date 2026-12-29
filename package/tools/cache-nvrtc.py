@@ -7,12 +7,14 @@ import hashlib
 from pathlib import Path
 import os
 import shutil
+import ssl
 import sys
 import tempfile
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
 VERSION = "12.9.86"
+CACHE_ROOT = Path("/Library/SkyOneCode/NVK-CUDA")
 WHEEL = f"nvidia_cuda_nvrtc_cu12-{VERSION}-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
 URL = f"https://files.pythonhosted.org/packages/b8/85/e4af82cc9202023862090bfca4ea827d533329e925c758f0cde964cb54b7/{WHEEL}"
 WHEEL_SHA = "210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4"
@@ -35,6 +37,16 @@ def verify_file(path, expected):
         raise ValueError(f"SHA-256 mismatch for {path.name}")
 
 
+def ca_context():
+    context = ssl.create_default_context()
+    if context.cert_store_stats().get("x509_ca", 0) == 0:
+        for bundle in ("/etc/ssl/cert.pem", "/private/etc/ssl/cert.pem"):
+            if os.path.isfile(bundle):
+                context.load_verify_locations(bundle)
+                break
+    return context
+
+
 def verify_cache(directory):
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError(f"missing cache directory: {directory}")
@@ -48,15 +60,18 @@ def install(directory, wheel):
         work = Path(scratch)
         if wheel is None:
             wheel = work / WHEEL
-            with urlopen(URL, timeout=60) as response, wheel.open("wb") as dst:
+            with urlopen(URL, timeout=60, context=ca_context()) as response, wheel.open("wb") as dst:
                 shutil.copyfileobj(response, dst)
         verify_file(wheel, WHEEL_SHA)
         stage = work / "cache"
-        stage.mkdir(mode=0o700)
+        stage.mkdir(mode=0o755)
         with ZipFile(wheel) as archive:
             for member in MEMBERS:
-                with archive.open(member) as src, (stage / Path(member).name).open("xb") as dst:
+                target = stage / Path(member).name
+                with archive.open(member) as src, target.open("xb") as dst:
                     shutil.copyfileobj(src, dst)
+                os.chmod(target, 0o644)
+        os.chmod(stage, 0o755)
         verify_cache(stage)
         try:
             stage.rename(directory)
@@ -72,7 +87,7 @@ def main():
     group.add_argument("--wheel", type=Path, help="use a downloaded wheel when populating the cache")
     group.add_argument("--verify", action="store_true", help="verify existing files without writing")
     parser.add_argument("--cache-dir", type=Path,
-                        default=Path.home() / "Library/Caches/GeekAudio/NVK-CUDA" / f"nvrtc-{VERSION}")
+                        default=CACHE_ROOT / f"nvrtc-{VERSION}")
     args = parser.parse_args()
     directory = args.cache_dir.expanduser()
     if args.verify or os.path.lexists(directory):

@@ -6,7 +6,7 @@ URL_WHEEL="https://files.pythonhosted.org/packages/46/0c/c75bbfb967457a0b7670b8a
 SHA_WHEEL="e3f1171dbdc83c5932a45f0f4c99180a70de9bd2718c1ab77d14104f6d7147f9"
 JITLINK_MEMBER="nvidia/nvjitlink/lib/libnvJitLink.so.12"
 SHA_JITLINK="02d3acb5fe598dd20f0fca3cc03734ad164037a22747a01900561a42d0b8448f"
-CACHE_DIR="${HOME}/Library/Caches/GeekAudio/NVK-CUDA/nvJitLink-12.9.86"
+CACHE_DIR="${NVK_CUDA_CACHE_ROOT:-/Library/SkyOneCode/NVK-CUDA}/nvJitLink-12.9.86"
 fail() { echo "cache-nvjitlink: $*" >&2; exit 1; }
 sha256() { shasum -a 256 "$1" | awk '{print $1}'; }
 
@@ -38,7 +38,7 @@ if [ -n "$WHEEL" ]; then
   [ -f "$WHEEL" ] || fail "wheel file not found: $WHEEL"
 fi
 mkdir -p "$CACHE_DIR"
-chmod 700 "$CACHE_DIR"
+chmod 755 "$CACHE_DIR"
 WORK=$(mktemp -d "$CACHE_DIR/.nvjitlink.XXXXXX")
 chmod 700 "$WORK"
 cleanup() { rm -rf "$WORK"; }
@@ -58,10 +58,10 @@ ACTUAL=$(sha256 "$WHEEL")
 unzip -p "$WHEEL" "$JITLINK_MEMBER" > "$WORK/libnvJitLink.so.12"
 ACTUAL=$(sha256 "$WORK/libnvJitLink.so.12")
 [ "$ACTUAL" = "$SHA_JITLINK" ] || fail "nvJitLink library SHA-256 mismatch: $ACTUAL"
-chmod 700 "$WORK/libnvJitLink.so.12"
+chmod 644 "$WORK/libnvJitLink.so.12"
 printf 'Source: nvidia-nvjitlink-cu12 12.9.86\nPyPI wheel SHA-256: %s\nMember: %s\nExtracted library SHA-256: %s\n' \
   "$SHA_WHEEL" "$JITLINK_MEMBER" "$SHA_JITLINK" > "$WORK/PROVENANCE.txt"
-chmod 600 "$WORK/PROVENANCE.txt"
+chmod 644 "$WORK/PROVENANCE.txt"
 
 if ! ln "$WORK/libnvJitLink.so.12" "$CACHE_LIBRARY"; then
   [ -f "$CACHE_LIBRARY" ] && [ ! -L "$CACHE_LIBRARY" ] || fail "could not install the cached library"
